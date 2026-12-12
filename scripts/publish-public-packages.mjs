@@ -11,18 +11,17 @@ const publishArgs = [
   "--access",
   "public",
   // Prereleases must never land on `latest`. Any changeset pre-mode release
-  // (e.g. the v4 `1.0.0-beta.x` line) publishes to the `next` dist-tag; only
-  // stable releases (the v3 `0.1.x` line, pre mode exited) go to `latest`.
-  // pre.json is the source of truth for which line we're on, so a mistake in
-  // pre mode can't silently publish a prerelease as `latest`.
+  // (the `1.0.0-beta.x` line) publishes to the `next` dist-tag; only stable
+  // releases (pre mode exited) go to `latest`. pre.json is the source of
+  // truth, so a mistake in pre mode can't silently publish a prerelease as
+  // `latest`.
   ...(args.some((arg) => arg === "--tag" || arg.startsWith("--tag="))
     ? []
     : ["--tag", readDistTag()]),
-  // pnpm's default `publish-branch` is main/master, so publishing the v3 line
-  // from the `v3` branch triggers an interactive confirmation that CI answers
-  // "no" — silently skipping the npm upload while the job still goes green.
-  // CI already gates the branch via the workflow `if:`, so disable pnpm's git
-  // checks (branch, clean tree, up-to-date) for every publish, not just dry runs.
+  // pnpm's git checks (branch, clean tree, up-to-date) ask for confirmation
+  // when one fails, which CI answers "no" — silently skipping the npm upload
+  // while the job still goes green. The workflow `if:` already gates the
+  // branch, and dry runs happen on any branch, so the checks are off.
   ...(!args.includes("--no-git-checks") ? ["--no-git-checks"] : []),
   ...args,
 ];

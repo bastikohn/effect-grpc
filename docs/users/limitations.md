@@ -33,8 +33,7 @@ one transport:
 
 ## Effect Compatibility
 
-This library targets stable Effect v4 (`effect@^4.2.1`, Node >= 22.19). It uses Effect
-modules still marked `@stability unstable` (e.g. `effect/http/HttpTraceContext`
+This library targets stable Effect v4 (`effect@^4.2.1`). It uses Effect modules still marked `@stability unstable` (e.g. `effect/http/HttpTraceContext`
 for trace-context propagation), so Effect upgrades must update tests, generated
 code, and package smoke together.
 

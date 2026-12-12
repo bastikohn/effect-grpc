@@ -27,8 +27,8 @@ and generated clients with TypeScript 5.9.3 and 7.0.2.
 > The current prerelease line targets stable Effect v4 (`effect@^4.2.1`).
 > `@effect/platform-node`, which the examples use to run programs, needs
 > Node >= 22.19.
-> Install from the `next` dist-tag for Effect v4, or `latest` for the Effect
-> v3 line.
+> Until `1.0.0` is out, install from the `next` dist-tag. The `0.1.x` line on
+> `latest` is built on Effect v3 and is no longer maintained.
 
 The package root is portable — it has no Node dependencies, so generated
 clients also run in browsers and edge runtimes over any connect transport

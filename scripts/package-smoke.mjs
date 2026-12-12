@@ -129,6 +129,7 @@ try {
           "@bufbuild/protobuf": "^2.0.0",
           "@bufbuild/protoc-gen-es": "^2.0.0",
           "@connectrpc/connect": "^2.0.0",
+          "@connectrpc/connect-node": "^2.0.0",
           effect: effectVersion,
           typescript: consumerCompilers.typescript,
           "@typescript/native": `npm:typescript@${consumerCompilers["@typescript/native"]}`,

@@ -10,5 +10,9 @@ entry point.
   which no longer reaches `node:http2`, `@connectrpc/connect-node` or `Buffer`
   — so generated clients load in browsers and edge runtimes and run over any
   connect transport via `GrpcClient.layerProtocolConnect`.
+- **Breaking:** `@connectrpc/connect-node` is an optional peer dependency
+  instead of a dependency. Install it next to `@connectrpc/connect`, at the
+  same version, to use the `/node` entry; apps that use only the package root
+  no longer install it.
 - Binary (`-bin`) metadata is emitted as unpadded base64, as the gRPC spec asks
   of senders; padded and unpadded values are both accepted.

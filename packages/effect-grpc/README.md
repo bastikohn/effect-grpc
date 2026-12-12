@@ -13,11 +13,13 @@ server handlers. No runtime `.proto` loading.
 ## Install
 
 ```sh
-pnpm add @effect-grpc/effect-grpc @bufbuild/protobuf @connectrpc/connect effect
+pnpm add @effect-grpc/effect-grpc @bufbuild/protobuf @connectrpc/connect @connectrpc/connect-node effect
 ```
 
 `@bufbuild/protobuf`, `@connectrpc/connect`, and `effect` are peer
-dependencies. This package is ESM-only and requires Node.js >= 22.
+dependencies. So is `@connectrpc/connect-node`, which only the
+`@effect-grpc/effect-grpc/node` entry needs: leave it out where you use the
+package root alone, and keep its version equal to `@connectrpc/connect`'s. This package is ESM-only and requires Node.js >= 22.
 TypeScript consumers require TypeScript >= 5.9.3; CI verifies packed packages
 and generated clients with TypeScript 5.9.3 and 7.0.2.
 

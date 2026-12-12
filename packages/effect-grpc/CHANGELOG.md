@@ -1,5 +1,184 @@
 # @effect-grpc/effect-grpc
 
+## 1.0.0-beta.7
+
+### Minor Changes
+
+- af24ee9: Name the `GrpcAuth` token layers like every other layer in the library.
+
+  - **Breaking:** `GrpcAuth.staticTokenLayer` is now `GrpcAuth.layerStaticToken`
+    and `GrpcAuth.refreshingTokenLayer` is `GrpcAuth.layerRefreshingToken`.
+
+- de9d5f6: Make the package root portable and move the Node-only modules to their own
+  entry point.
+
+  - **Breaking:** `GrpcNodeClient` and `GrpcNodeServer` are imported from
+    `@effect-grpc/effect-grpc/node`. Everything else stays on the package root,
+    which no longer reaches `node:http2`, `@connectrpc/connect-node` or `Buffer`
+    — so generated clients load in browsers and edge runtimes and run over any
+    connect transport via `GrpcClient.layerProtocolConnect`.
+  - **Breaking:** `@connectrpc/connect-node` is an optional peer dependency
+    instead of a dependency. Install it next to `@connectrpc/connect`, at the
+    same version, to use the `/node` entry; apps that use only the package root
+    no longer install it.
+  - The `@bufbuild/protobuf` peer range starts at `2.5.0`, the first version
+    with the `codegenv2` entry the package has always imported.
+  - Binary (`-bin`) metadata is emitted as unpadded base64, as the gRPC spec asks
+    of senders; padded and unpadded values are both accepted.
+
+- b0ef005: Make each generated `Schema` the whole wire codec. A schema's encoded side is
+  now the protobuf-es message itself, so the generator no longer emits `from*` /
+  `to*` converters, and the runtime no longer hops through a JSON-shaped
+  intermediate on every message. Generated files shrink accordingly and stop
+  importing `node:buffer`.
+
+  - New `GrpcSchema` module with the codecs for `google.protobuf` well-known
+    types (`Timestamp`, `Duration`, the `*Value` wrappers, `Any`, `Empty`,
+    `Struct`, `Value`, `ListValue`, `FieldMask`). Generated code uses them; they
+    are also usable in hand-written schemas.
+  - **Breaking:** `google.protobuf.FieldMask` is `{ paths: ReadonlyArray<string> }`,
+    the paths as sent, instead of its protobuf JSON string — which renames paths
+    and has no form for some (`address_line_1`).
+  - **Breaking:** 64-bit fields marked `[jstype = JS_STRING]` are `string`, as
+    protobuf-es represents them.
+  - **Breaking:** `google.protobuf.Any` is `{ typeUrl: string; value: Uint8Array }`
+    (`value` was a base64 string).
+  - **Breaking:** `Struct`, `Value` and `ListValue` fields are typed as JSON
+    (`Schema.Json`) instead of `unknown`.
+  - `google.protobuf.Empty` is now supported as a field, and every field-less
+    message decodes to a plain `{}`.
+  - Decoded `Uint8Array` fields are views into the received frame rather than
+    copies.
+
+  Regenerate your code.
+
+- fea8be6: Rebuild the library around typed service definitions, modelled on Effect's own
+  RPC-style modules. A generated file is now data only: a `Schema` per message
+  (named like the message, with a type of the same name), one
+  `GrpcService.make(descriptor, schemas)` per service, and one `Context.Service`
+  client class. Clients, handler types, routing, reflection and the in-memory
+  test protocol are all derived from the service definition, so there is no
+  generated server code, no method registry and no per-method client wrapper.
+
+  **Breaking — new public surface.** Regenerate your code and migrate:
+
+  | Before                                                                       | After                                                                                  |
+  | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+  | `UserSchema` / `type User`                                                   | `User` (schema and type share the name)                                                |
+  | `UserServiceGrpcRegistry`                                                    | `UserService` (a `GrpcService`)                                                        |
+  | `UserServiceHandlers({...})` (an `Effect`)                                   | `GrpcServer.handlers(UserService, {...})` (a plain value)                              |
+  | `UserServiceClientLayer` + `GrpcClientProtocol.layer({ baseUrl, registry })` | `UserServiceClient.layer` + `GrpcNodeClient.layerProtocol({ baseUrl })`                |
+  | `GrpcInvoker.layerInMemory(...)`                                             | `UserServiceClient.layerTest({...})` / `GrpcClient.layerProtocolInMemory(...handlers)` |
+  | `GrpcNodeServer.serve` / `serveAll`                                          | `GrpcNodeServer.layer` (with `Layer.launch`) / `GrpcNodeServer.make`                   |
+  | `GrpcHealth.service`, `GrpcReflection.service(services)`                     | `GrpcHealth.handlers`, `GrpcReflection.handlers(services)`                             |
+  | `HealthClientLayer`, `ReflectionClientLayer`                                 | `HealthClient.layer`, `ReflectionClient.layer`                                         |
+  | `CodegenSupport.GrpcCallOptions`                                             | `GrpcClient.CallOptions`                                                               |
+  | `CodegenSupport.GrpcServerContext` (`method.tag`)                            | `GrpcServer.CallContext` (`method.name`)                                               |
+  | `GrpcClientProtocol.metadataInterceptor`                                     | `GrpcClient.metadataInterceptor`                                                       |
+  | `GrpcClientProtocol.layerFromTransport`                                      | `GrpcClient.layerProtocolConnect`                                                      |
+  | `GrpcClientProtocol.makeTransport`, `GrpcClientTlsOptions`                   | `GrpcNodeClient.makeTransport`, `GrpcNodeClient.TlsOptions`                            |
+  | `GrpcClientTransportOptions`, `GrpcClientProtocolOptions`                    | `GrpcNodeClient.TransportOptions`, `GrpcNodeClient.ProtocolOptions`                    |
+  | `GrpcNodeServer.ServeOptions`, `ServeAllOptions`                             | `GrpcNodeServer.Options`                                                               |
+  | `GrpcNodeServer.GrpcServerTlsOptions`, `ServeAllService`                     | `GrpcNodeServer.TlsOptions`, `GrpcServer.Handlers`                                     |
+  | `UserServiceClientService`, `UserServiceImplementation`                      | `UserServiceClient["Service"]`, `GrpcServer.Implementation<typeof UserService>`        |
+  | `UserServiceClientError`, `GrpcReflection.ReflectionClientError`             | `GrpcStatusError.GrpcStatusError`                                                      |
+
+  `GrpcNodeClient` and `GrpcNodeServer` are imported from
+  `@effect-grpc/effect-grpc/node`; everything else from the package root.
+
+  Other changes:
+
+  - Removed modules: `GrpcMethodRegistry`, `CodegenSupport`, `GrpcInvoker`,
+    `GrpcServerProtocol`, `GrpcClientProtocol`. New modules: `GrpcService`,
+    `GrpcClient`, `GrpcServer`, `GrpcNodeClient`.
+  - Method kinds are spelled as protobuf-es spells them (`server_streaming`, not
+    `server-streaming`).
+  - Handler requirements are provided to the server layer and built once; the
+    `handlersEffect` step is gone.
+  - `GrpcNodeServer.make` returns the address it bound, so `port: 0` works.
+  - A method without a handler is answered by connect as `unimplemented`.
+  - In-memory handlers receive the same `CallContext` as served handlers.
+  - Well-known method inputs and outputs use the `GrpcSchema` codecs directly;
+    the generated `Grpc$GoogleProtobuf…` aliases are gone.
+
+### Patch Changes
+
+- cea7e59: Fixes from an adversarial review.
+
+  - Each call runs in a `Scope` of its own, on a server and in memory: a
+    resource a handler acquires (`Effect.acquireRelease`) is released when the
+    call ends instead of when the server stops. `Scope` is no longer part of a
+    handler's requirements.
+  - `GrpcNodeServer`: interrupting startup releases the server instead of
+    failing with a `ReferenceError` and leaving the port bound; calls still
+    open after `shutdownTimeoutMs` are ended, where they used to be served
+    until the client left.
+  - `GrpcAuth.layerRefreshingToken`: a refresh that dies (a rejected
+    `Effect.promise`) is logged and retried on the next interval like a typed
+    failure, instead of ending the refresh for good.
+  - `GrpcServer.handlers` accepts a point-free handler that needs no services
+    (`chat: Stream.map(f)`); `layerTest` rejects a method name the service does
+    not have.
+  - A caller-supplied `b3` metadata entry is left alone, like `traceparent`:
+    neither propagation header is injected next to it.
+  - Generator: `target=ts` is required, since every other target (the default
+    included) emitted `any` for every type; message, enum and service names
+    that are reserved words are rejected; `[jstype = JS_STRING]` fields must
+    be decimal integers; `map<bool, V>` keys must be `"true"` or `"false"`;
+    proto2 default values on enum fields are rejected like those on scalars.
+
+- 20318e4: Drop the Effect v3 release line. The `0.1.x` versions are no longer
+  maintained or released; `main`, on the current Effect (`effect@^4.2.1`), is
+  the only line. Prereleases keep publishing to the `next` dist-tag until
+  `1.0.0`.
+- 07484a8: Target stable `effect@^4.2.1` (from `4.0.1`). Effect releases its whole
+  package line together, so `@effect/platform-node` and `@effect/opentelemetry`
+  move to `4.2.1` in lockstep, and those packages require Node >= 22.19 — the
+  workspace `engines` floor is raised to match; the published packages keep
+  theirs at Node >= 22. No Effect API used by this
+  library changed or was deprecated in the range. The server request bridge now
+  relies on 4.1.2's `Stream.fromAsyncIterable` never awaiting an iterator
+  `return()` that is queued behind a pending pull, which replaces the hand-
+  rolled detached-cleanup wrapper the bridge needed on earlier versions.
+- 07484a8: Fix outbound trace propagation for 64-bit trace ids. The client now writes
+  propagation headers with `effect/http/HttpTraceContext` instead of hand-rolling
+  `traceparent`: ids that entered this process as compact B3 (16 hex chars) are
+  padded to the 32 hex chars W3C receivers require — previously they were
+  emitted un-padded and silently broke the downstream trace — and a compact B3
+  (`b3`) header is emitted alongside `traceparent`. Caller-supplied
+  `traceparent`/`b3` metadata still wins, and untraced (noop) calls still send
+  no propagation headers.
+- 8fad0a0: Fixes from a review of the typed-service redesign.
+
+  - `GrpcServer.handlers` no longer reports a point-free handler
+    (`chat: Stream.mapEffect(save)`) as needing no services: its requirements
+    now surface as `unknown`, which no server accepts, until the handler takes
+    its request explicitly.
+  - `layerTest` accepts handlers with different requirements and reports their
+    union.
+  - In-memory handlers run with the services their layer was given, as a
+    server's do, even where the caller holds its own; only the span stays the
+    caller's.
+  - A class instance can be used as an implementation: handlers are called on
+    it.
+  - `metadataInterceptor` fails a call whose resolved metadata is unsendable
+    with `invalid_argument` instead of `unknown`.
+  - `GrpcNodeServer` logs a server error raised after startup instead of
+    letting it crash the process, and logs "stopped" once draining is done.
+    `GrpcNodeServer.Options` without a type argument no longer accepts handlers
+    that have requirements.
+  - Generator: fields of a `google.protobuf` enum type (`NullValue`) are plain
+    numbers instead of an import of a file that is never generated; the service
+    descriptor is imported under the name protoc-gen-es exports it by; property
+    keys that are not identifiers are quoted; proto2 `required` message and
+    enum fields are rejected like `required` scalars.
+
+- 07484a8: `layerRefreshingToken`'s daemon now repeats the refresh through
+  `Schedule.spaced` instead of a manual `Effect.sleep` + `Schedule.forever`
+  loop, matching Effect's own scoped daemons, and runs interruptibly so layer
+  shutdown is never held by the daemon's wait. The first refresh cycle runs
+  when the layer is built rather than one interval later.
+
 ## 1.0.0-beta.6
 
 ### Patch Changes

@@ -223,7 +223,7 @@ const serverAttributes = <P extends string | number>(
 /**
  * The target's address. `hostname` is non-empty for the `http:`/`https:` URLs
  * `createGrpcTransport` builds, but a `serverAddress` override — and the
- * `layerConnect` path, where the caller brings its own `Transport` — is
+ * `layerProtocolConnect` path, where the caller brings its own `Transport` — is
  * unconstrained by scheme: `new URL("unix:/var/run/grpc.sock").hostname` is
  * `""`, which would emit the attribute present but blank. Fall back to the
  * whole URL so a non-special scheme still reports something addressable.

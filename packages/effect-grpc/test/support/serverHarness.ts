@@ -95,10 +95,6 @@ export const methodEntries = (serviceTypeName: string) => {
     localName: "get",
     payloadSchema: Schema.Unknown,
     successSchema: Schema.Unknown,
-    toGrpcRequest: (value) => value as never,
-    fromGrpcRequest: (message) => message,
-    toGrpcResponse: (value) => value as never,
-    fromGrpcResponse: (message) => message,
   };
 
   return {

@@ -54,13 +54,3 @@ export interface GrpcServerContext {
    */
   readonly getContextValue: <T>(key: ContextKey<T>) => T;
 }
-
-/**
- * Reads a field off a wire message, tolerating an absent or non-object
- * message. Every generated registry converter needs exactly this, so it is
- * exported here rather than emitted into each generated file.
- */
-export const readField = (message: unknown, field: string): unknown =>
-  typeof message === "object" && message !== null
-    ? (message as Record<string, unknown>)[field]
-    : undefined;

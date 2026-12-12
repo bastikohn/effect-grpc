@@ -7,6 +7,7 @@ export * as GrpcMetadata from "./GrpcMetadata.js";
 export * as GrpcMethodRegistry from "./GrpcMethodRegistry.js";
 export * as GrpcNodeServer from "./GrpcNodeServer.js";
 export * as GrpcReflection from "./GrpcReflection.js";
+export * as GrpcSchema from "./GrpcSchema.js";
 export * as GrpcServerProtocol from "./GrpcServerProtocol.js";
 export * as GrpcStatusCode from "./GrpcStatusCode.js";
 export * as GrpcStatusError from "./GrpcStatusError.js";

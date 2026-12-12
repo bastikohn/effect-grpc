@@ -1,11 +1,10 @@
 import type { DescExtension, DescFile, DescMessage } from "@bufbuild/protobuf";
 import { toBinary } from "@bufbuild/protobuf";
-import { base64Decode, base64Encode } from "@bufbuild/protobuf/wire";
 import { FileDescriptorProtoSchema } from "@bufbuild/protobuf/wkt";
 import { Code } from "@connectrpc/connect";
 import { Context, Effect, Layer, Schema, Stream } from "effect";
 
-import * as CodegenSupport from "./CodegenSupport.js";
+import type * as CodegenSupport from "./CodegenSupport.js";
 import * as GrpcInvoker from "./GrpcInvoker.js";
 import type * as GrpcMethodRegistry from "./GrpcMethodRegistry.js";
 import type { ServeAllService } from "./GrpcNodeServer.js";
@@ -121,88 +120,6 @@ export type ServerReflectionResponse = Schema.Schema.Type<
 export const ReflectionV1Tag =
   "grpc.reflection.v1.ServerReflection/ServerReflectionInfo";
 
-type OneofField = { readonly case?: string | null; readonly value?: unknown };
-
-/*
- * The domain shape is protobuf-es' own `{case, value}`, so the converters only
- * reconcile two spellings: protobuf-es leaves an unset oneof as
- * `{case: undefined}` while the JSON codec spells `Schema.Undefined` as
- * `null`, and `bytes` is a `Uint8Array` on the wire but base64 in JSON.
- */
-const fromOneof = (oneof: unknown): unknown => {
-  const { case: kind, value } = (oneof ?? {}) as OneofField;
-  return kind == null ? { case: null } : { case: kind, value };
-};
-
-const toOneof = (oneof: unknown): unknown => {
-  const { case: kind, value } = (oneof ?? {}) as OneofField;
-  return kind == null ? { case: undefined } : { case: kind, value };
-};
-
-const descriptorsOf = <A>(value: unknown): ReadonlyArray<A> =>
-  (CodegenSupport.readField(value, "fileDescriptorProto") ??
-    []) as ReadonlyArray<A>;
-
-const fromReflectionRequest = (message: unknown): unknown => ({
-  host: (CodegenSupport.readField(message, "host") ?? "") as string,
-  messageRequest: fromOneof(
-    CodegenSupport.readField(message, "messageRequest"),
-  ),
-});
-
-const toReflectionRequest = (value: unknown): Record<string, unknown> => ({
-  host: (CodegenSupport.readField(value, "host") ?? "") as string,
-  messageRequest: toOneof(CodegenSupport.readField(value, "messageRequest")),
-});
-
-const fromReflectionResponse = (message: unknown): unknown => {
-  const original = CodegenSupport.readField(message, "originalRequest");
-  const oneof = CodegenSupport.readField(message, "messageResponse") as
-    | OneofField
-    | undefined;
-  return {
-    validHost: (CodegenSupport.readField(message, "validHost") ?? "") as string,
-    ...(original == null
-      ? {}
-      : { originalRequest: fromReflectionRequest(original) }),
-    messageResponse:
-      oneof?.case === "fileDescriptorResponse"
-        ? {
-            case: oneof.case,
-            value: {
-              fileDescriptorProto: descriptorsOf<Uint8Array>(oneof.value).map(
-                (bytes) => base64Encode(bytes),
-              ),
-            },
-          }
-        : fromOneof(oneof),
-  };
-};
-
-const toReflectionResponse = (value: unknown): Record<string, unknown> => {
-  const original = CodegenSupport.readField(value, "originalRequest");
-  const oneof = CodegenSupport.readField(value, "messageResponse") as
-    | OneofField
-    | undefined;
-  return {
-    validHost: (CodegenSupport.readField(value, "validHost") ?? "") as string,
-    ...(original == null
-      ? {}
-      : { originalRequest: toReflectionRequest(original) }),
-    messageResponse:
-      oneof?.case === "fileDescriptorResponse"
-        ? {
-            case: oneof.case,
-            value: {
-              fileDescriptorProto: descriptorsOf<string>(oneof.value).map(
-                (value) => base64Decode(value),
-              ),
-            },
-          }
-        : toOneof(oneof),
-  };
-};
-
 export const ReflectionGrpcRegistry = new Map<
   string,
   GrpcMethodRegistry.GrpcMethodEntry
@@ -216,10 +133,6 @@ export const ReflectionGrpcRegistry = new Map<
       localName: "serverReflectionInfo",
       payloadSchema: ServerReflectionRequestSchema,
       successSchema: ServerReflectionResponseSchema,
-      toGrpcRequest: toReflectionRequest,
-      fromGrpcRequest: fromReflectionRequest,
-      toGrpcResponse: toReflectionResponse,
-      fromGrpcResponse: fromReflectionResponse,
     },
   ],
 ]);

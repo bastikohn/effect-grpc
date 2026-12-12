@@ -1,5 +1,5 @@
 import type { HandlerContext } from "@connectrpc/connect";
-import { Effect, Stream } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
 import * as GrpcHealth from "../src/GrpcHealth.js";
@@ -90,8 +90,12 @@ describe("GrpcHealth service", () => {
     expect(
       servingStatus.values.map((value) => ({
         name: value.name,
-        encoded: entry.toGrpcResponse({ status: value.name }),
-        decoded: entry.fromGrpcResponse({ status: value.number } as never),
+        encoded: Schema.encodeUnknownSync(entry.successSchema)({
+          status: value.name,
+        }),
+        decoded: Schema.decodeUnknownSync(entry.successSchema)({
+          status: value.number,
+        }),
       })),
     ).toEqual(
       servingStatus.values.map((value) => ({

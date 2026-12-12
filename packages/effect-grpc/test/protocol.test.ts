@@ -162,16 +162,15 @@ describe("GrpcServerProtocol", () => {
   );
 
   // The registry's error policy as connect sees it: a request payload the
-  // codec rejects is the caller's fault, a response the converter cannot
-  // produce is ours. One row per execution template (effect and stream), the
+  // codec rejects is the caller's fault, a response the codec cannot
+  // encode is ours. One row per execution template (effect and stream), the
   // codes themselves being asserted per direction in `methodRegistry.test.ts`.
   it.each([
     [
       "an unconvertible request payload",
       {
         ...unaryEntry,
-        payloadSchema: Schema.Struct({ id: Schema.String }),
-        fromGrpcRequest: () => ({ id: 123 }),
+        payloadSchema: Schema.Struct({ id: Schema.Number }),
       } satisfies GrpcMethodEntry,
       {
         kind: "unary",
@@ -180,12 +179,10 @@ describe("GrpcServerProtocol", () => {
       { code: "invalid_argument", message: "Invalid gRPC request payload" },
     ],
     [
-      "a throwing streamed response converter",
+      "an unencodable streamed response",
       {
         ...serverStreamingEntry,
-        toGrpcResponse: () => {
-          throw new Error("bad stream response");
-        },
+        successSchema: Schema.String,
       } satisfies GrpcMethodEntry,
       {
         kind: "server-streaming",

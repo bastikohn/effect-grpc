@@ -1,9 +1,4 @@
-import type {
-  DescMessage,
-  DescService,
-  MessageInitShape,
-  MessageShape,
-} from "@bufbuild/protobuf";
+import type { DescService } from "@bufbuild/protobuf";
 import { Effect, Schema } from "effect";
 
 import * as GrpcStatusError from "./GrpcStatusError.js";
@@ -14,25 +9,18 @@ export type GrpcMethodKind =
   | "client-streaming"
   | "bidi-streaming";
 
-export interface GrpcMethodEntry<
-  Kind extends GrpcMethodKind = GrpcMethodKind,
-  Request extends DescMessage = DescMessage,
-  Response extends DescMessage = DescMessage,
-> {
+export interface GrpcMethodEntry<Kind extends GrpcMethodKind = GrpcMethodKind> {
   readonly kind: Kind;
   readonly tag: string;
   readonly service: DescService;
   readonly localName: string;
-  readonly payloadSchema: Schema.Codec<unknown>;
-  readonly successSchema: Schema.Codec<unknown>;
-  readonly toGrpcRequest: (
-    encodedPayload: unknown,
-  ) => MessageInitShape<Request>;
-  readonly fromGrpcRequest: (message: MessageShape<Request>) => unknown;
-  readonly toGrpcResponse: (
-    encodedSuccess: unknown,
-  ) => MessageInitShape<Response>;
-  readonly fromGrpcResponse: (message: MessageShape<Response>) => unknown;
+  /**
+   * The request message: decoded side is the domain value, encoded side is
+   * the protobuf-es message of the method's input type.
+   */
+  readonly payloadSchema: Schema.Codec<unknown, unknown>;
+  /** The response message, shaped like {@link payloadSchema}. */
+  readonly successSchema: Schema.Codec<unknown, unknown>;
 }
 
 export type GrpcMethodRegistry = ReadonlyMap<string, GrpcMethodEntry>;
@@ -95,9 +83,9 @@ export const groupByService = (
  * Conversions between domain values and wire messages, with one error
  * policy: request-payload problems are the caller's fault
  * (`invalid_argument`), response-payload problems are the producer's fault
- * (`internal`). The registry is the sole codec authority — both protocol
- * sides apply these JSON codecs (domain value <-> encoded payload) around
- * the registry's per-message converters.
+ * (`internal`). The method's schemas are the sole codec authority: their
+ * encoded side is the protobuf-es message, so one schema pass is the whole
+ * conversion on both protocol sides.
  */
 
 /** Client side: domain request value -> wire request message. */
@@ -106,9 +94,8 @@ export const encodeRequest = (
   value: unknown,
 ): Effect.Effect<unknown, GrpcStatusError.GrpcStatusError> =>
   Effect.try({
-    try: () => entry.toGrpcRequest(payloadCodecs(entry).encode(value)),
-    catch: (cause) =>
-      GrpcStatusError.invalidArgument("Invalid gRPC request payload", cause),
+    try: () => payloadCodec(entry).encode(value),
+    catch: invalidRequest,
   });
 
 /** Server side: wire request message -> domain request value. */
@@ -117,10 +104,8 @@ export const decodeRequest = (
   message: unknown,
 ): Effect.Effect<unknown, GrpcStatusError.GrpcStatusError> =>
   Effect.try({
-    try: () =>
-      payloadCodecs(entry).decode(entry.fromGrpcRequest(message as never)),
-    catch: (cause) =>
-      GrpcStatusError.invalidArgument("Invalid gRPC request payload", cause),
+    try: () => payloadCodec(entry).decode(message),
+    catch: invalidRequest,
   });
 
 /** Server side: domain response value -> wire response message. */
@@ -129,9 +114,8 @@ export const encodeResponse = (
   value: unknown,
 ): Effect.Effect<unknown, GrpcStatusError.GrpcStatusError> =>
   Effect.try({
-    try: () => entry.toGrpcResponse(successCodecs(entry).encode(value)),
-    catch: (cause) =>
-      GrpcStatusError.internal("Invalid gRPC response payload", cause),
+    try: () => successCodec(entry).encode(value),
+    catch: invalidResponse,
   });
 
 /** Client side: wire response message -> domain response value. */
@@ -140,13 +124,17 @@ export const decodeResponse = (
   message: unknown,
 ): Effect.Effect<unknown, GrpcStatusError.GrpcStatusError> =>
   Effect.try({
-    try: () =>
-      successCodecs(entry).decode(entry.fromGrpcResponse(message as never)),
-    catch: (cause) =>
-      GrpcStatusError.internal("Invalid gRPC response payload", cause),
+    try: () => successCodec(entry).decode(message),
+    catch: invalidResponse,
   });
 
-interface DirectionCodecs {
+const invalidRequest = (cause: unknown) =>
+  GrpcStatusError.invalidArgument("Invalid gRPC request payload", cause);
+
+const invalidResponse = (cause: unknown) =>
+  GrpcStatusError.internal("Invalid gRPC response payload", cause);
+
+interface PreparedCodec {
   readonly encode: (value: unknown) => unknown;
   readonly decode: (value: unknown) => unknown;
 }
@@ -157,30 +145,29 @@ interface DirectionCodecs {
  * failure must surface under the response policy (`internal`), never inside
  * a request conversion as `invalid_argument`.
  */
-const payloadCodecCache = new WeakMap<GrpcMethodEntry, DirectionCodecs>();
-const successCodecCache = new WeakMap<GrpcMethodEntry, DirectionCodecs>();
+const payloadCodecs = new WeakMap<GrpcMethodEntry, PreparedCodec>();
+const successCodecs = new WeakMap<GrpcMethodEntry, PreparedCodec>();
 
-const directionCodecs = (
-  cache: WeakMap<GrpcMethodEntry, DirectionCodecs>,
+const prepared = (
+  cache: WeakMap<GrpcMethodEntry, PreparedCodec>,
   entry: GrpcMethodEntry,
-  schema: Schema.Codec<unknown>,
-): DirectionCodecs => {
-  let codecs = cache.get(entry);
-  if (!codecs) {
-    const json = Schema.toCodecJson(schema);
-    codecs = {
-      encode: Schema.encodeUnknownSync(json),
-      decode: Schema.decodeUnknownSync(json),
+  schema: Schema.Codec<unknown, unknown>,
+): PreparedCodec => {
+  let codec = cache.get(entry);
+  if (!codec) {
+    codec = {
+      encode: Schema.encodeUnknownSync(schema),
+      decode: Schema.decodeUnknownSync(schema),
     };
-    cache.set(entry, codecs);
+    cache.set(entry, codec);
   }
-  return codecs;
+  return codec;
 };
 
-/** Prepared request-payload JSON codecs, built once per entry. */
-const payloadCodecs = (entry: GrpcMethodEntry): DirectionCodecs =>
-  directionCodecs(payloadCodecCache, entry, entry.payloadSchema);
+/** The prepared request-payload codec, built once per entry. */
+const payloadCodec = (entry: GrpcMethodEntry): PreparedCodec =>
+  prepared(payloadCodecs, entry, entry.payloadSchema);
 
-/** Prepared response-success JSON codecs, built once per entry. */
-const successCodecs = (entry: GrpcMethodEntry): DirectionCodecs =>
-  directionCodecs(successCodecCache, entry, entry.successSchema);
+/** The prepared response-success codec, built once per entry. */
+const successCodec = (entry: GrpcMethodEntry): PreparedCodec =>
+  prepared(successCodecs, entry, entry.successSchema);

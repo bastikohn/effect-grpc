@@ -85,7 +85,6 @@ export interface MapKeyModel {
 export interface OneofFieldModel {
   readonly kind: "oneof";
   readonly name: string;
-  readonly converterName: string;
   readonly cases: ReadonlyArray<OneofCaseModel>;
 }
 
@@ -116,23 +115,15 @@ export interface MethodModel {
 
 /**
  * A method's input or output type. `name` is the identifier everything
- * generated for it derives from — `<name>Schema`, the exported type, and the
- * `from<name>`/`to<name>` converters — while `wellKnown` carries the identity
- * the *descriptor* declared. The two are independent on purpose: a message
- * named `GrpcGoogleProtobufTimestamp` is a plain user message, and reading its
- * generated name back as a well-known made the generator emit that well-known's
- * schema and convert the message through the wrong converter.
+ * generated for it derives from — `<name>Schema` and the exported type —
+ * while `wellKnown` carries the identity the *descriptor* declared. The two
+ * are independent on purpose: a message named `GrpcGoogleProtobufTimestamp`
+ * is a plain user message, and reading its generated name back as a
+ * well-known made the generator emit that well-known's schema for it.
  */
 export interface MethodTypeModel {
   readonly name: string;
-  readonly wellKnown?: MethodWellKnownKind;
+  readonly wellKnown?: WellKnownKind;
   /** Proto file declaring the type, when it is not the current file. */
   readonly importedFrom?: string;
 }
-
-/**
- * `google.protobuf.Empty` is a well-known method type but not a well-known
- * *field* type — it has no schema of its own to nest — so it stands apart from
- * {@link WellKnownKind}.
- */
-export type MethodWellKnownKind = WellKnownKind | "empty";

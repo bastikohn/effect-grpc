@@ -36,79 +36,6 @@ export const UserEventSchema = Schema.Struct({
 });
 export type UserEvent = Schema.Schema.Type<typeof UserEventSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromGetUserRequest = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-});
-
-export const toGetUserRequest = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-  });
-};
-
-export const fromGetUserResponse = (message: unknown): unknown => compact({
-  user: CodegenSupport.readField(message, "user") == null ? undefined : fromUser(CodegenSupport.readField(message, "user")),
-});
-
-export const toGetUserResponse = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    user: CodegenSupport.readField(message, "user") == null ? undefined : toUser(CodegenSupport.readField(message, "user")),
-  });
-};
-
-export const fromWatchUsersRequest = (message: unknown): unknown => compact({
-  tenantId: (CodegenSupport.readField(message, "tenantId")) as string,
-  count: (CodegenSupport.readField(message, "count")) as number,
-});
-
-export const toWatchUsersRequest = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    tenantId: (CodegenSupport.readField(message, "tenantId")) as string,
-    count: (CodegenSupport.readField(message, "count")) as number,
-  });
-};
-
-export const fromUser = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-  name: (CodegenSupport.readField(message, "name")) as string,
-});
-
-export const toUser = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-    name: (CodegenSupport.readField(message, "name")) as string,
-  });
-};
-
-export const fromUserEvent = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-  name: (CodegenSupport.readField(message, "name")) as string,
-  action: (CodegenSupport.readField(message, "action")) as string,
-  sequence: (CodegenSupport.readField(message, "sequence")) as number,
-});
-
-export const toUserEvent = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-    name: (CodegenSupport.readField(message, "name")) as string,
-    action: (CodegenSupport.readField(message, "action")) as string,
-    sequence: (CodegenSupport.readField(message, "sequence")) as number,
-  });
-};
-
 export const UserServiceGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "demo.v1.UserService/GetUser",
@@ -119,10 +46,6 @@ export const UserServiceGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMe
       localName: "getUser",
       payloadSchema: GetUserRequestSchema,
       successSchema: GetUserResponseSchema,
-      toGrpcRequest: toGetUserRequest,
-      fromGrpcRequest: fromGetUserRequest,
-      toGrpcResponse: toGetUserResponse,
-      fromGrpcResponse: fromGetUserResponse,
     },
   ],
   [
@@ -134,10 +57,6 @@ export const UserServiceGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMe
       localName: "watchUsers",
       payloadSchema: WatchUsersRequestSchema,
       successSchema: UserEventSchema,
-      toGrpcRequest: toWatchUsersRequest,
-      fromGrpcRequest: fromWatchUsersRequest,
-      toGrpcResponse: toUserEvent,
-      fromGrpcResponse: fromUserEvent,
     },
   ],
 ]);

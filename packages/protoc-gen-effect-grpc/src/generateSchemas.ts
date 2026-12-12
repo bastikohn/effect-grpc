@@ -7,10 +7,10 @@ import type {
   FieldValueModel,
   GeneratorFile,
   MessageFieldModel,
+  MessageModel,
   ScalarKind,
 } from "./types.js";
-import type { FileUsage } from "./fileUsage.js";
-import { grpcEmptyName, grpcWellKnownName } from "./naming.js";
+import { grpcWellKnownName } from "./naming.js";
 import { exportDecl, joinPrintables } from "./printing.js";
 import * as sym from "./symbols.js";
 import { wellKnownKinds, type WellKnownKind } from "./wellKnown.js";
@@ -18,68 +18,60 @@ import { wellKnownKinds, type WellKnownKind } from "./wellKnown.js";
 /** The effect `Schema` namespace import followed by raw text. */
 const S = (rest: string): Printable => [sym.Schema, rest];
 
+/** A codec from the runtime's `GrpcSchema` module. */
+const G = (name: string): Printable => [sym.GrpcSchema, `.${name}`];
+
 export const generateSchemas = (
   file: GeneratorFile,
-  usage: FileUsage,
-): ReadonlyArray<Printable> => [
-  ...(usage.usesGrpcEmpty
-    ? [
-        [
-          exportDecl("const", `${grpcEmptyName}Schema`),
-          " = ",
-          S(".Struct({});"),
-        ],
-        [
-          exportDecl("type", grpcEmptyName),
-          " = ",
-          S(`.Schema.Type<typeof ${grpcEmptyName}Schema>;`),
-        ],
-        "",
-      ]
-    : []),
-  ...wellKnownMethodSchemas(usage),
-  ...file.enums.flatMap(enumSchema),
-  ...file.messages.flatMap(
-    (message): ReadonlyArray<Printable> => [
-      [exportDecl("const", `${message.name}Schema`), " = ", S(".Struct({")],
-      ...message.fields.map(
-        (field): Printable => [
-          `  ${field.name}: `,
-          fieldSchema(field, message.name, usage.recursiveEdges),
-          ",",
-        ],
+): ReadonlyArray<Printable> => {
+  const recursiveEdges = findRecursiveEdges(file.messages);
+  const wellKnownMethodTypes = new Set(
+    file.services.flatMap((service) =>
+      service.methods.flatMap((method) => [
+        method.inputType.wellKnown,
+        method.outputType.wellKnown,
+      ]),
+    ),
+  );
+  return [
+    ...wellKnownKinds
+      .filter((type) => wellKnownMethodTypes.has(type))
+      .flatMap((type) =>
+        // As a method input/output every well-known type is its message,
+        // so each one is the `GrpcSchema` codec of the same name.
+        namedSchema(grpcWellKnownName(type), G(type)),
       ),
-      "});",
-      [
-        exportDecl("type", message.name),
-        " = ",
-        S(`.Schema.Type<typeof ${message.name}Schema>;`),
-      ],
-      "",
-    ],
-  ),
-];
+    ...file.enums.flatMap(enumSchema),
+    ...file.messages.flatMap((message) =>
+      namedSchema(
+        message.name,
+        message.fields.length === 0
+          ? G("Empty")
+          : [
+              S(".Struct({\n"),
+              ...message.fields.map(
+                (field): Printable => [
+                  `  ${field.name}: `,
+                  fieldSchema(field, message.name, recursiveEdges),
+                  ",\n",
+                ],
+              ),
+              "})",
+            ],
+      ),
+    ),
+  ];
+};
 
-const wellKnownMethodSchemas = (usage: FileUsage): ReadonlyArray<Printable> =>
-  wellKnownKinds
-    .filter((type) => usage.wellKnownMethods.has(type))
-    .flatMap((type): ReadonlyArray<Printable> => {
-      const name = grpcWellKnownName(type);
-      return [
-        [
-          exportDecl("const", `${name}Schema`),
-          " = ",
-          wellKnownSchema(type),
-          ";",
-        ],
-        [
-          exportDecl("type", name),
-          " = ",
-          S(`.Schema.Type<typeof ${name}Schema>;`),
-        ],
-        "",
-      ];
-    });
+/** `export const <name>Schema = <schema>;` and its decoded type. */
+const namedSchema = (
+  name: string,
+  schema: Printable,
+): ReadonlyArray<Printable> => [
+  [exportDecl("const", `${name}Schema`), " = ", schema, ";"],
+  [exportDecl("type", name), " = ", S(`.Schema.Type<typeof ${name}Schema>;`)],
+  "",
+];
 
 const enumSchema = (field: EnumModel): ReadonlyArray<Printable> => [
   [exportDecl("const", `${field.name}Schema`), " = ", S(".Number;")],
@@ -105,10 +97,10 @@ const fieldSchema = (
       return field.optional
         ? optional(enumSchemaRef(field))
         : enumSchemaRef(field);
-    case "well-known":
-      return field.optional
-        ? optional(wellKnownSchema(field.type))
-        : wellKnownSchema(field.type);
+    case "well-known": {
+      const schema = wellKnownFieldSchema(field.type, true);
+      return field.optional ? optional(schema) : schema;
+    }
     case "list":
       return [
         S(".Array("),
@@ -169,7 +161,7 @@ const valueSchema = (
     case "enum":
       return enumSchemaRef(field);
     case "well-known":
-      return wellKnownSchema(field.type);
+      return wellKnownFieldSchema(field.type, false);
   }
 };
 
@@ -221,40 +213,91 @@ const scalarSchema = (type: ScalarKind, unsigned?: boolean): Printable => {
       return unsigned
         ? [S(".BigInt.check("), S(".isGreaterThanOrEqualToBigInt(0n))")]
         : S(".BigInt");
-    default:
-      return S(".Unknown");
   }
 };
 
-const wellKnownSchema = (type: WellKnownKind): Printable => {
+/**
+ * A well-known type in a field, shaped as protobuf-es represents it there:
+ * a `Struct` field is always a JSON object, and a wrapper in a singular
+ * field (not a oneof member) is unwrapped to its bare value. Everywhere else
+ * — and every other type — is the message, decoded by its `GrpcSchema` codec.
+ */
+const wellKnownFieldSchema = (
+  type: WellKnownKind,
+  singular: boolean,
+): Printable => {
+  if (type === "Struct") return G("JsonObject");
+  if (!singular) return G(type);
   switch (type) {
-    case "Timestamp":
-      return S(".Date");
-    case "Duration":
-      return S(".Duration");
     case "DoubleValue":
     case "FloatValue":
     case "Int32Value":
-      return scalarSchema("number");
     case "UInt32Value":
-      return scalarSchema("number", true);
+      return scalarSchema("number");
     case "Int64Value":
       return scalarSchema("bigint");
     case "UInt64Value":
       return scalarSchema("bigint", true);
     case "BoolValue":
-      return S(".Boolean");
+      return scalarSchema("boolean");
     case "StringValue":
-      return S(".String");
+      return scalarSchema("string");
     case "BytesValue":
-      return S(".Uint8Array");
-    case "Any":
-      return [S(".Struct({ typeUrl: "), S(".String, value: "), S(".String })")];
-    case "Struct":
-    case "Value":
-    case "ListValue":
-      return S(".Unknown");
-    case "FieldMask":
-      return S(".String");
+      return scalarSchema("bytes");
+    default:
+      return G(type);
   }
+};
+
+/** The local messages a message's fields reference. */
+const messageDependencies = (message: MessageModel) =>
+  message.fields.flatMap((field) =>
+    fieldValues(field).flatMap((value) =>
+      value.kind === "message" && value.importedFrom === undefined
+        ? [value.messageName]
+        : [],
+    ),
+  );
+
+const fieldValues = (field: FieldModel): ReadonlyArray<FieldValueModel> => {
+  switch (field.kind) {
+    case "list":
+      return [field.item];
+    case "map":
+      return [field.value];
+    case "oneof":
+      return field.cases.map((oneofCase) => oneofCase.value);
+    default:
+      return [field];
+  }
+};
+
+/** `A->B` edges that participate in a cycle and need `Schema.suspend`. */
+const findRecursiveEdges = (messages: ReadonlyArray<MessageModel>) => {
+  const dependenciesByMessage = new Map(
+    messages.map((message) => [message.name, messageDependencies(message)]),
+  );
+  const recursiveEdges = new Set<string>();
+
+  const hasPath = (
+    from: string,
+    to: string,
+    seen = new Set<string>(),
+  ): boolean => {
+    if (from === to) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return (dependenciesByMessage.get(from) ?? []).some((dependency) =>
+      hasPath(dependency, to, seen),
+    );
+  };
+
+  for (const message of messages) {
+    for (const dependency of dependenciesByMessage.get(message.name) ?? []) {
+      if (hasPath(dependency, message.name)) {
+        recursiveEdges.add(`${message.name}->${dependency}`);
+      }
+    }
+  }
+  return recursiveEdges;
 };

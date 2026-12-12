@@ -1,6 +1,5 @@
 import type { Printable } from "@bufbuild/protoplugin";
 
-import { analyzeFileUsage } from "./fileUsage.js";
 import { generateClient } from "./generateClient.js";
 import { generateRegistry } from "./generateRegistry.js";
 import { generateSchemas } from "./generateSchemas.js";
@@ -16,12 +15,9 @@ import type { GeneratorFile } from "./types.js";
  * `import_extension` option, type-only imports split out, and colliding
  * foreign names aliased.
  */
-export const generateFile = (file: GeneratorFile): ReadonlyArray<Printable> => {
-  const usage = analyzeFileUsage(file);
-  return [
-    ...generateSchemas(file, usage),
-    ...generateRegistry(file, usage),
-    ...generateClient(file),
-    ...generateServer(file),
-  ];
-};
+export const generateFile = (file: GeneratorFile): ReadonlyArray<Printable> => [
+  ...generateSchemas(file),
+  ...generateRegistry(file),
+  ...generateClient(file),
+  ...generateServer(file),
+];

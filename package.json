@@ -28,11 +28,6 @@
     "typecheck": "vp run --filter='@effect-grpc/*' typecheck",
     "fix": "vp fmt && vp lint --fix"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
-  },
   "devDependencies": {
     "@bufbuild/buf": "^1.60.0",
     "@bufbuild/protoc-gen-es": "^2.0.0",

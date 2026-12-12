@@ -1,8 +1,8 @@
 name: CI
 
 on:
+  # No base-branch filter: stacked pull requests target each other, not main.
   pull_request:
-    branches: [main, v3]
   push:
     branches: [main, v3]
   workflow_dispatch:

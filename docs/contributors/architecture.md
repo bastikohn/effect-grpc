@@ -35,7 +35,8 @@ prints deterministic TypeScript. The model is intentionally narrower than
 protobuf itself. Unsupported protobuf constructs must fail before code is
 emitted — do not map a field to a broader schema just to make generation
 succeed. Each newly supported protobuf feature needs a descriptor/plugin fixture
-test, generated snapshot coverage, converter coverage through generated output,
+test, generated snapshot coverage, round-trip coverage through real protobuf-es
+messages,
 and E2E coverage when the feature affects transport behavior.
 
 Generated client method errors use a named `<ServiceName>ClientError` alias to
@@ -64,7 +65,7 @@ domain level on purpose — it does not emulate HTTP/2, wire framing, or
 
 Generator tests should use descriptor/plugin fixtures for every unsupported
 protobuf construct so codegen fails clearly instead of emitting incorrect
-schemas or converters.
+schemas.
 
 Package smoke must exercise packed packages, root exports, blocked internal
 subpaths, package JSON imports, the plugin binary, real Buf generation, and

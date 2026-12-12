@@ -13,8 +13,11 @@ importing `node:buffer`.
   types (`Timestamp`, `Duration`, the `*Value` wrappers, `Any`, `Empty`,
   `Struct`, `Value`, `ListValue`, `FieldMask`). Generated code uses them; they
   are also usable in hand-written schemas.
-- **Breaking:** `GrpcMethodEntry` loses `fromGrpcRequest`, `toGrpcRequest`,
-  `fromGrpcResponse` and `toGrpcResponse`; `CodegenSupport.readField` is gone.
+- **Breaking:** `google.protobuf.FieldMask` is `{ paths: ReadonlyArray<string> }`,
+  the paths as sent, instead of its protobuf JSON string — which renames paths
+  and has no form for some (`address_line_1`).
+- **Breaking:** 64-bit fields marked `[jstype = JS_STRING]` are `string`, as
+  protobuf-es represents them.
 - **Breaking:** `google.protobuf.Any` is `{ typeUrl: string; value: Uint8Array }`
   (`value` was a base64 string).
 - **Breaking:** `Struct`, `Value` and `ListValue` fields are typed as JSON

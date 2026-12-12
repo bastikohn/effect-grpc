@@ -349,7 +349,8 @@ export const handlers = (
     ServerReflection.desc,
   ]);
   return GrpcServer.handlers(ServerReflection, {
-    serverReflectionInfo: Stream.map((request) => respond(index, request)),
+    serverReflectionInfo: (requests) =>
+      Stream.map(requests, (request) => respond(index, request)),
   });
 };
 

@@ -86,12 +86,12 @@ Shipped:
       [observability](docs/users/observability.md)).
 - [x] Published beta releases: `0.1.x` (Effect v3, npm `latest`) and
       `1.0.0-beta.x` (Effect v4, npm `next`).
+- [x] Track Effect v4 to a stable release (`effect@^4.2.1`).
 
 Planned:
 
 - [ ] Client retry policies.
 - [ ] gRPC-Web support.
-- [ ] Track Effect v4 to a stable release and drop the beta pin.
 - [ ] Stable `1.0.0` release from the main (v4) line.
 
 Runtime `.proto` loading stays out of scope: code generation is build-time by

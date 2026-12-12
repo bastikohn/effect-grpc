@@ -182,6 +182,17 @@ describe("GrpcClient", () => {
       }),
     ).type.toBe<Layer.Layer<TestClient, never, Users>>();
     expect(
+      TestClient.layerTest({
+        get: (request) => Users.use((users) => users.find(request)),
+        watch: (request) =>
+          Stream.fromEffect(
+            Effect.as(Effect.service(GrpcHealth.GrpcHealth), request),
+          ),
+      }),
+    ).type.toBe<
+      Layer.Layer<TestClient, never, Users | GrpcHealth.GrpcHealth>
+    >();
+    expect(
       GrpcHealth.HealthClient.layerTest({
         check: () => Effect.succeed({ status: "SERVING" }),
       }),
@@ -248,13 +259,16 @@ describe("GrpcServer", () => {
 
   it("infers handler requirements and carries them through the server", () => {
     expect(usersHandlers).type.toBe<GrpcServer.Handlers<Users>>();
-    // A generic point-free handler adds no requirements.
+    // A point-free handler hides its requirements behind a generic
+    // signature: they surface as `unknown`, which no server accepts.
     expect(
       GrpcServer.handlers(TestService, {
         ...implementation,
-        chat: Stream.map((request: string) => request),
+        chat: Stream.mapEffect((request: string) =>
+          Users.use((users) => users.find(request)),
+        ),
       }),
-    ).type.toBe<GrpcServer.Handlers>();
+    ).type.toBe<GrpcServer.Handlers<unknown>>();
     expect(GrpcHealth.handlers).type.toBe<
       GrpcServer.Handlers<GrpcHealth.GrpcHealth>
     >();

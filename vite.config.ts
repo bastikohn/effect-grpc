@@ -51,7 +51,12 @@ export default defineConfig({
             {
               patterns: [
                 {
-                  group: ["node:*", "@connectrpc/connect-node", "**/GrpcNode*"],
+                  group: [
+                    "node:*",
+                    "@connectrpc/connect-node",
+                    "**/GrpcNode*",
+                    "**/node.js",
+                  ],
                   message: "Node-only: keep it in a GrpcNode* module.",
                 },
               ],

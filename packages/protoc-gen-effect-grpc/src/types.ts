@@ -1,3 +1,5 @@
+import type { DescService } from "@bufbuild/protobuf";
+
 import type { WellKnownKind } from "./wellKnown.js";
 
 export interface GeneratorFile {
@@ -97,7 +99,7 @@ export type ScalarKind = "string" | "number" | "boolean" | "bytes" | "bigint";
 
 export interface ServiceModel {
   readonly name: string;
-  readonly typeName: string;
+  readonly desc: DescService;
   readonly methods: ReadonlyArray<MethodModel>;
 }
 

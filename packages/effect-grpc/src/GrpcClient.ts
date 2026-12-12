@@ -1,3 +1,4 @@
+import { Code, ConnectError } from "@connectrpc/connect";
 import type { Interceptor, Transport } from "@connectrpc/connect";
 import { Context, Effect, Layer } from "effect";
 import type { Stream } from "effect";
@@ -19,8 +20,9 @@ export interface CallOptions {
    */
   readonly metadata?: GrpcMetadata.GrpcMetadata;
   /**
-   * Deadline for the call, in milliseconds. A non-positive value means *no
-   * deadline* rather than one that has already expired, on every protocol.
+   * Deadline for the call, in milliseconds. A non-positive value means the
+   * call sets *no deadline* rather than one that has already expired, on
+   * every protocol; a transport's `defaultTimeoutMs` then still applies.
    */
   readonly timeoutMs?: number;
 }
@@ -137,7 +139,13 @@ export const layerProtocolConnect = (options: {
  * `invalid_argument` and arrives normalized, a positive `timeoutMs` bounds
  * the whole call with `deadline_exceeded`, a method without a handler fails
  * with `unimplemented`, and a failed request stream reaches the handler as
- * `cancelled` while the caller gets its own error back.
+ * `cancelled` while the caller gets its own error back. Handlers run with
+ * the services this layer was given, as a server's do.
+ *
+ * Two things differ from the wire. Values pass by reference, so the method
+ * schemas never run and cannot reject a value. And a handler defect reaches
+ * the caller as that defect, where a server would answer `internal` — a
+ * broken test handler fails the test instead of looking like a server error.
  */
 export const layerProtocolInMemory = <
   Services extends ReadonlyArray<GrpcServer.Handlers<any>>,
@@ -163,12 +171,12 @@ export const layerTest =
     tag: Context.Key<Id, Client<Service>>,
     service: Service,
   ) =>
-  <R = never>(
-    implementation: TestImplementation<Service, R>,
-  ): Layer.Layer<Id, never, R> =>
+  <Impl extends TestImplementation<Service, any>>(
+    implementation: Impl,
+  ): Layer.Layer<Id, never, GrpcServer.ImplementationRequirements<Impl>> =>
     Layer.effect(tag, make(service)).pipe(
       Layer.provide(
-        Layer.effect(Protocol, makeInMemory<R>([{ service, implementation }])),
+        Layer.effect(Protocol, makeInMemory([{ service, implementation }])),
       ),
     );
 
@@ -198,8 +206,8 @@ export type TestImplementation<Service extends GrpcService, R = never> = {
  * Resolved metadata is treated as defaults: a header already present on the
  * call — per-call {@link CallOptions.metadata}, or the injected `traceparent` —
  * is left untouched. Reserved `x-effect-grpc-*` keys, and values contradicting
- * their key's `-bin` suffix, are rejected as on the per-call path — here as a
- * throw, since a connect interceptor has no typed error channel.
+ * their key's `-bin` suffix, fail the call with `invalid_argument` as on the
+ * per-call path.
  *
  * Pass the result via `interceptors` when building the transport.
  */
@@ -211,7 +219,9 @@ export const metadataInterceptor = <R>(
     return (next) => async (req) => {
       const metadata = await run(resolve);
       const violation = metadataViolation(metadata);
-      if (violation !== undefined) throw new Error(violation);
+      if (violation !== undefined) {
+        throw new ConnectError(violation, Code.InvalidArgument);
+      }
       const present = new Set<string>();
       req.header.forEach((_value, key) => present.add(key.toLowerCase()));
       GrpcMetadata.toHeaders(metadata).forEach((value, key) => {

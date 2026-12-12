@@ -82,7 +82,13 @@ describe("well-known codecs", () => {
     ],
     ["Value", GrpcSchema.Value, ValueSchema, ["any", { json: 1 }]],
     ["ListValue", GrpcSchema.ListValue, ListValueSchema, [1, { a: null }]],
-    ["FieldMask", GrpcSchema.FieldMask, FieldMaskSchema, "userName,home.city"],
+    [
+      "FieldMask",
+      GrpcSchema.FieldMask,
+      FieldMaskSchema,
+      // `address_line_1` has no protobuf JSON form.
+      { paths: ["user_name", "home.address_line_1"] },
+    ],
   ] as ReadonlyArray<
     readonly [string, Schema.Codec<unknown, unknown>, DescMessage, unknown]
   >)("round trips %s over the wire", (_name, codec, desc, value) => {

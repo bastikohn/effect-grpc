@@ -41,7 +41,8 @@ code, and package smoke together.
 The generator currently supports:
 
 - singular, `optional`, and repeated proto3 scalar fields (all scalar types)
-- 64-bit integer scalar fields as `bigint`
+- 64-bit integer scalar fields as `bigint`, or as their decimal `string` when
+  declared with `[jstype = JS_STRING]`
 - singular and repeated message fields, including nested messages and messages
   imported from other files and other protobuf packages
 - singular, `optional`, repeated, nested, and imported enum fields as numeric
@@ -52,7 +53,8 @@ The generator currently supports:
 - `google.protobuf.Any` as `{ typeUrl: string; value: Uint8Array }`
 - `google.protobuf.Struct`, `Value`, and `ListValue` as their protobuf JSON
   representation
-- `google.protobuf.FieldMask` as its protobuf JSON string representation
+- `google.protobuf.FieldMask` as `{ paths: ReadonlyArray<string> }`, the paths
+  as sent (`user.display_name`)
 - `google.protobuf.Empty` as an empty object
 - map fields with scalar, message, enum, or supported well-known values
 - 32-bit integer map keys as number-keyed records; string, bool, and 64-bit
@@ -75,8 +77,10 @@ and the name of its decoded type. It is a type-level wrapper only — decoded
 values are plain objects, and plain object literals are assignable to it.
 
 Message fields are generated as optional because protobuf message fields can be
-absent on the wire. `optional` scalar and enum fields are generated as optional
-and preserve absence (`undefined`). Repeated fields are generated as arrays and
+absent on the wire. Explicit-presence (`optional`) scalar and enum fields are
+generated as optional; in proto3 an unset one decodes as `undefined`, but in
+proto2 and editions files protobuf-es reads it as its default value, so it
+decodes as that value. Repeated fields are generated as arrays and
 absent wire values decode to `[]`. Map fields normalize absent wire values to
 `{}`.
 
@@ -90,7 +94,7 @@ The generator deliberately fails fast for:
 
 - import cycles
 - well-known protobuf types outside the supported set above
-- proto2 required fields and default values
+- proto2 required fields (of any type) and default values
 
 Generated and built-in client errors are `GrpcStatusError` instances. Match
 gRPC status failures by their `_tag` (`"GrpcStatusError"`), for example with

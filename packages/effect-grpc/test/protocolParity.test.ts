@@ -1,16 +1,17 @@
 import type { Transport } from "@connectrpc/connect";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
 import * as GrpcClient from "../src/GrpcClient.js";
 import type * as GrpcMetadata from "../src/GrpcMetadata.js";
 import * as GrpcNodeClient from "../src/GrpcNodeClient.js";
 import * as GrpcNodeServer from "../src/GrpcNodeServer.js";
-import type * as GrpcServer from "../src/GrpcServer.js";
+import * as GrpcServer from "../src/GrpcServer.js";
 import {
   failureOfEveryShape,
   TestClient,
   testHandlers,
+  TestService,
 } from "./support/testService.js";
 
 /** A real server on a free loopback port, and a client protocol dialing it. */
@@ -51,6 +52,32 @@ const underTest = (metadata: GrpcMetadata.GrpcMetadata | undefined) =>
   metadata?.filter(([key]) => key.startsWith("x-parity"));
 
 describe.each(protocols)("GrpcClient.Protocol %s", (_name, protocol) => {
+  it("calls the methods of a class instance on that instance", async () => {
+    class Greeter {
+      constructor(private readonly greeting: string) {}
+      get(name: string) {
+        return Effect.succeed(`${this.greeting} ${name}`);
+      }
+      watch(name: string) {
+        return Stream.make(`${this.greeting} ${name}`);
+      }
+      upload() {
+        return Effect.succeed(this.greeting);
+      }
+      chat() {
+        return Stream.make(this.greeting);
+      }
+    }
+
+    const response = await runWith(
+      protocol,
+      GrpcServer.handlers(TestService, new Greeter("hello")),
+      TestClient.use((client) => client.get("Ada")),
+    );
+
+    expect(response).toBe("hello Ada");
+  });
+
   it("delivers metadata normalized the way headers carry it", async () => {
     let seen: GrpcMetadata.GrpcMetadata | undefined;
     const response = await runWith(

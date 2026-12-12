@@ -1,5 +1,14 @@
 import type { ContextKey } from "@connectrpc/connect";
-import { Channel, Context, Effect, Exit, Fiber, Scope, Stream } from "effect";
+import {
+  Channel,
+  Context,
+  Effect,
+  Exit,
+  Fiber,
+  Scope,
+  Stream,
+  Tracer,
+} from "effect";
 
 import type { CallOptions, ProtocolService } from "../GrpcClient.js";
 import * as GrpcMetadata from "../GrpcMetadata.js";
@@ -24,16 +33,20 @@ export const makeInMemory = <R>(
       for (const [name, method] of Object.entries(service.methods)) {
         const handler = implementation[name];
         if (handler !== undefined) {
-          handlers.set(method.name, handler as unknown as Handler);
+          handlers.set(
+            method.name,
+            (handler as unknown as Handler).bind(implementation),
+          );
         }
       }
     }
 
-    // The handlers' requirements come from where the layer was built; merged
-    // *beneath* the caller's context so call-local services (the current
-    // span) stay authoritative.
+    // As on a server, handlers run with the services the layer was built
+    // with, even where the caller holds its own. Only the span is the
+    // caller's: there is no server span in memory to parent theirs.
+    const handlerContext = Context.omit(Tracer.ParentSpan)(context);
     const provide = (callContext: Context.Context<never>) =>
-      Context.merge(context, callContext);
+      Context.merge(callContext, handlerContext);
 
     /**
      * The handler's result for one call, or the `unimplemented` failure of a

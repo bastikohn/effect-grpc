@@ -13,6 +13,7 @@ import {
   file_google_protobuf_any,
   file_google_protobuf_duration,
   file_google_protobuf_empty,
+  file_google_protobuf_struct,
   file_google_protobuf_wrappers,
   FileDescriptorProtoSchema,
   MessageOptionsSchema,
@@ -277,17 +278,7 @@ describe("plugin fixture", () => {
           }),
         ],
         {
-          enumType: [
-            create(EnumDescriptorProtoSchema, {
-              name: "Kind",
-              value: [
-                create(EnumValueDescriptorProtoSchema, {
-                  name: "KIND_UNSPECIFIED",
-                  number: 0,
-                }),
-              ],
-            }),
-          ],
+          enumType: [kindEnum],
           requestNestedTypes: [
             create(DescriptorProtoSchema, {
               name: "StatesEntry",
@@ -319,17 +310,7 @@ describe("plugin fixture", () => {
           }),
         ],
         {
-          enumType: [
-            create(EnumDescriptorProtoSchema, {
-              name: "Kind",
-              value: [
-                create(EnumValueDescriptorProtoSchema, {
-                  name: "KIND_UNSPECIFIED",
-                  number: 0,
-                }),
-              ],
-            }),
-          ],
+          enumType: [kindEnum],
           requestOneofs: [
             create(OneofDescriptorProtoSchema, { name: "lookup" }),
           ],
@@ -362,16 +343,72 @@ describe("plugin fixture", () => {
     );
   });
 
-  it("fails fast for unsupported proto2 required and default fields", () => {
-    expectUnsupportedField(
-      [
-        field("id", 1, FieldDescriptorProto_Type.STRING, {
-          label: FieldDescriptorProto_Label.REQUIRED,
-        }),
-      ],
-      "proto2 required field demo.v1.GetUserRequest.id",
-      { syntax: "proto2" },
+  it("emits google.protobuf enums as plain numbers", () => {
+    const response = plugin.run(
+      fixtureRequest(
+        [
+          field("nothing", 1, FieldDescriptorProto_Type.ENUM, {
+            typeName: ".google.protobuf.NullValue",
+          }),
+          field("nothings", 2, FieldDescriptorProto_Type.ENUM, {
+            label: FieldDescriptorProto_Label.REPEATED,
+            typeName: ".google.protobuf.NullValue",
+          }),
+        ],
+        {
+          dependency: ["google/protobuf/struct.proto"],
+          extraFiles: [file_google_protobuf_struct.proto],
+        },
+      ),
     );
+
+    const content = response.file[0]?.content;
+    expect(content).toContain("nothing: Schema.Number,");
+    expect(content).toContain("nothings: Schema.Array(Schema.Number),");
+    expect(content).not.toContain("struct_effect_grpc");
+  });
+
+  it("imports the service descriptor under protoc-gen-es's export name", () => {
+    // `UserSchema` is the descriptor of message `User`, so protoc-gen-es
+    // exports the service's descriptor as `UserSchema$`.
+    const response = plugin.run(
+      fixtureRequest(undefined, { serviceName: "UserSchema" }),
+    );
+
+    const content = response.file[0]?.content;
+    expect(content).toContain(
+      'import { UserSchema$ } from "./user_service_pb.js";',
+    );
+    expect(content).toContain(
+      "export const UserSchema = GrpcService.make(UserSchema$, {",
+    );
+  });
+
+  it("quotes property keys that are not identifiers", () => {
+    const response = plugin.run(
+      fixtureRequest([field("_1foo", 1, FieldDescriptorProto_Type.STRING)]),
+    );
+
+    expect(response.file[0]?.content).toContain('"1foo": Schema.String,');
+  });
+
+  it("fails fast for unsupported proto2 required and default fields", () => {
+    for (const [type, typeName] of [
+      [FieldDescriptorProto_Type.STRING, ""],
+      [FieldDescriptorProto_Type.MESSAGE, ".demo.v1.User"],
+      [FieldDescriptorProto_Type.ENUM, ".demo.v1.Kind"],
+    ] as const) {
+      expectUnsupportedField(
+        [
+          field("id", 1, type, {
+            label: FieldDescriptorProto_Label.REQUIRED,
+            typeName,
+          }),
+        ],
+        "proto2 required field demo.v1.GetUserRequest.id",
+        { syntax: "proto2", enumType: [kindEnum] },
+      );
+    }
 
     expectUnsupportedField(
       [
@@ -414,6 +451,7 @@ const fixtureRequest = (
     readonly methodInputType?: string;
     readonly methodOutputType?: string;
     readonly parameter?: string;
+    readonly serviceName?: string;
     /** Strip every message's fields. */
     readonly emptyMessages?: boolean;
   },
@@ -463,7 +501,7 @@ const fixtureRequest = (
         ],
         service: [
           create(ServiceDescriptorProtoSchema, {
-            name: "UserService",
+            name: options?.serviceName ?? "UserService",
             method: [
               create(MethodDescriptorProtoSchema, {
                 name: "GetUser",
@@ -479,6 +517,16 @@ const fixtureRequest = (
       }),
     ],
   });
+
+const kindEnum = create(EnumDescriptorProtoSchema, {
+  name: "Kind",
+  value: [
+    create(EnumValueDescriptorProtoSchema, {
+      name: "KIND_UNSPECIFIED",
+      number: 0,
+    }),
+  ],
+});
 
 const field = (
   name: string,

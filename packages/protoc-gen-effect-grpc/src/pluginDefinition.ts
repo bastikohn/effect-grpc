@@ -144,6 +144,7 @@ type ValueField = {
   readonly localName: string;
   readonly parent: DescField["parent"];
   readonly scalar: ScalarType;
+  readonly longAsString: boolean;
   readonly enum: DescEnum;
   readonly message: DescMessage;
 };
@@ -155,14 +156,23 @@ const valueModel = (
   const value = field as unknown as ValueField;
   const name = value.localName;
   switch (kind) {
-    case "scalar":
+    case "scalar": {
+      // `[jstype = JS_STRING]` makes protobuf-es represent a 64-bit integer as
+      // its decimal string.
+      const type = scalarKind(value.scalar);
       return {
         kind: "scalar",
         name,
-        type: scalarKind(value.scalar),
+        type: type === "bigint" && value.longAsString ? "string" : type,
         unsigned: isUnsignedScalar(value.scalar),
       };
+    }
     case "enum":
+      // Enums are plain numbers, and no schema is generated for the enums of
+      // the well-known `google.protobuf` files to import from.
+      if (isWellKnownType(value.enum)) {
+        return { kind: "scalar", name, type: "number" };
+      }
       return {
         kind: "enum",
         name,
@@ -253,7 +263,7 @@ const methodTypeModel = (
 
 const serviceModel = (service: DescService): ServiceModel => ({
   name: service.name,
-  typeName: service.typeName,
+  desc: service,
   methods: service.methods.map((method) => ({
     localName: method.localName,
     inputType: methodTypeModel(service, method, method.input),

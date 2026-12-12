@@ -50,7 +50,7 @@ const counter = () => {
   return counter;
 };
 
-describe("GrpcClient.layerProtocolInMemory", () => {
+describe("GrpcClient.layerTest", () => {
   it("round trips all four call shapes with domain values", async () => {
     const result = await run(
       {
@@ -115,9 +115,9 @@ describe("GrpcClient.layerProtocolInMemory", () => {
     expect(seen?.getContextValue(key)).toBe("default");
   });
 
-  // `layerTest` builds the handlers where the layer is built, so their
-  // requirements come from there — while the caller's span stays current, as
-  // trace propagation would make it on the wire.
+  // As on a server, handlers run with the services their layer was given —
+  // even where the caller holds its own — while the caller's span stays
+  // current, as trace propagation would make it on the wire.
   class Greeting extends Context.Service<Greeting, string>()("test/Greeting") {}
   const greetingHandlers = TestClient.layerTest({
     get: () =>
@@ -133,8 +133,10 @@ describe("GrpcClient.layerProtocolInMemory", () => {
   it("provides handler requirements from the layer and keeps the caller's span", async () => {
     const result = await Effect.runPromise(
       TestClient.use((client) => client.get("x")).pipe(
+        Effect.provideService(Greeting, "caller"),
         Effect.withSpan("caller"),
         Effect.provide(greetingHandlers),
+        Effect.withSpan("layer build"),
       ),
     );
 
@@ -665,5 +667,18 @@ describe("GrpcClient.metadataInterceptor", () => {
       perCall: "Bearer explicit",
       rotated: "Bearer t2",
     });
+  });
+
+  it("fails a call whose resolved metadata is unsendable with invalid_argument", async () => {
+    const interceptor = await Effect.runPromise(
+      GrpcClient.metadataInterceptor(
+        Effect.succeed([["x-effect-grpc-reserved", "v"]] as const),
+      ),
+    );
+    const next = (() => Promise.reject(new Error("sent"))) as never;
+
+    await expect(
+      interceptor(next)({ header: new Headers() } as never),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
   });
 });

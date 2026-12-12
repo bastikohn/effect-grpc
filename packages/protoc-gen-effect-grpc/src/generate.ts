@@ -31,7 +31,9 @@ export const generateFile = (file: GeneratorFile): ReadonlyArray<Printable> => {
           " = ",
           sym.GrpcService,
           ".make(",
-          sym.pbValue(file.protoFileName, service.name),
+          // protoc-gen-es's export name for the descriptor, which protoplugin
+          // `$`-suffixes on collisions and reserved words.
+          { kind: "es_desc_ref", desc: service.desc },
           ", {",
         ],
         ...service.methods.map(
@@ -51,7 +53,7 @@ export const generateFile = (file: GeneratorFile): ReadonlyArray<Printable> => {
           sym.Context,
           `.Service<${client}, `,
           sym.GrpcClient,
-          `.Client<typeof ${service.name}>>()("${service.typeName}/Client") {`,
+          `.Client<typeof ${service.name}>>()("${service.desc.typeName}/Client") {`,
         ],
         [
           "  static readonly layer = ",

@@ -12,4 +12,11 @@ message Int64Scalars {
   sint64 delta = 3;
   fixed64 hash = 4;
   sfixed64 value = 5;
+  // protobuf-es represents `jstype = JS_STRING` fields as decimal strings.
+  int64 text_id = 6 [jstype = JS_STRING];
+  optional uint64 text_count = 7 [jstype = JS_STRING];
+  repeated sint64 text_deltas = 8 [jstype = JS_STRING];
+  oneof text_choice {
+    fixed64 text_hash = 9 [jstype = JS_STRING];
+  }
 }

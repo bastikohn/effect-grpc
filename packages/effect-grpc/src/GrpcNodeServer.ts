@@ -25,7 +25,7 @@ export interface TlsOptions {
 }
 
 export interface Options<
-  H extends GrpcServer.Handlers<any> = GrpcServer.Handlers<any>,
+  H extends GrpcServer.Handlers<any> = GrpcServer.Handlers,
 > {
   readonly host: string;
   /** The port to listen on; `0` picks a free one (see {@link Server.port}). */
@@ -63,6 +63,11 @@ export interface Server {
  * context this effect is run in, which is where their requirements `R` are
  * provided.
  *
+ * Provide those requirements around the scope the server lives in, not to
+ * this effect alone: `make(options).pipe(Effect.provide(DbLive))` releases
+ * `DbLive` as soon as the server is listening, while it goes on serving.
+ * {@link layer} with `Layer.provide` gets the lifetimes right.
+ *
  * Failing to bind (the port is taken, the certificate is unusable) is a
  * defect: it is a deployment error, not something a caller recovers from.
  */
@@ -82,9 +87,18 @@ export const make = Effect.fnUntraced(function* <
     ({ server, sessions }) =>
       Effect.promise(() =>
         closeServer(server, sessions, options.shutdownTimeoutMs ?? 5_000),
+      ).pipe(
+        Effect.andThen(Effect.logInfo(`gRPC server stopped on ${address}`)),
       ),
   );
   const { port } = server.address() as AddressInfo;
+  const address = `${options.host}:${port}`;
+  // Past startup a server error — a failed accept when file descriptors run
+  // out — is logged: left without a listener, it would crash the process.
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  server.on("error", (error) => {
+    runFork(Effect.logError(`gRPC server error on ${address}`, error));
+  });
   const security =
     options.tls === undefined
       ? ""
@@ -92,12 +106,7 @@ export const make = Effect.fnUntraced(function* <
         ? " (TLS)"
         : " (mTLS)";
 
-  yield* Effect.logInfo(
-    `gRPC server listening on ${options.host}:${port}${security}`,
-  );
-  yield* Effect.addFinalizer(() =>
-    Effect.logInfo(`gRPC server stopped on ${options.host}:${port}`),
-  );
+  yield* Effect.logInfo(`gRPC server listening on ${address}${security}`);
   return { host: options.host, port };
 });
 

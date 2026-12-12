@@ -116,6 +116,11 @@ type AnyHandler<R> = (
  *   watchUsers: ({ tenantId }) => userEvents(tenantId),
  * });
  * ```
+ *
+ * Write each handler as a function of its request. The requirements of a
+ * point-free one (`chat: Stream.mapEffect(save)`) cannot be read off its
+ * generic type, so they come out as `unknown` and the server will not
+ * typecheck until the handler takes its request stream explicitly.
  */
 export const handlers = <
   Service extends GrpcService,
@@ -125,22 +130,21 @@ export const handlers = <
   implementation: Impl,
 ): Handlers<ImplementationRequirements<Impl>> => ({ service, implementation });
 
-/*
- * `handlers` infers the implementation as a whole and reads `R` off it:
- * TypeScript cannot infer `R` through `Implementation<Service, R>` while
- * `Service` is itself being inferred, and would settle on `never`. A generic
- * point-free handler (`Stream.map(f)`) reads as `unknown`; it passes its
- * input's (empty) requirements through, so it counts as `never`.
+/**
+ * The services the handlers of an implementation require. {@link handlers}
+ * infers the implementation as a whole and reads `R` off it: TypeScript
+ * cannot infer `R` through `Implementation<Service, R>` while `Service` is
+ * itself being inferred, nor a union of `R`s from several handlers.
  */
-type ImplementationRequirements<Impl> = {
-  [Name in keyof Impl]: Impl[Name] extends (
-    ...args: never
-  ) => Effect.Effect<any, any, infer R> | Stream.Stream<any, any, infer R>
-    ? unknown extends R
-      ? never
-      : R
-    : never;
-}[keyof Impl];
+export type ImplementationRequirements<Impl> = HandlerRequirements<
+  Impl[keyof Impl]
+>;
+
+type HandlerRequirements<H> = H extends (
+  ...args: never
+) => Effect.Effect<any, any, infer R> | Stream.Stream<any, any, infer R>
+  ? R
+  : never;
 
 /**
  * Builds the connect routes serving `services`, for any connect server

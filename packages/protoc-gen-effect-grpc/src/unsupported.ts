@@ -10,14 +10,14 @@ import type { ScalarKind } from "./types.js";
 import { wellKnownKind } from "./wellKnown.js";
 
 export const supportedField = (field: DescField): void => {
+  if (field.presence === FeatureSet_FieldPresence.LEGACY_REQUIRED) {
+    unsupportedField(
+      field,
+      `proto2 required field ${field.parent.typeName}.${field.name}`,
+      "proto2 required fields",
+    );
+  }
   if (field.fieldKind === "scalar") {
-    if (field.presence === FeatureSet_FieldPresence.LEGACY_REQUIRED) {
-      unsupportedField(
-        field,
-        `proto2 required field ${field.parent.typeName}.${field.name}`,
-        "proto2 required fields",
-      );
-    }
     if (
       field.proto.defaultValue !== undefined &&
       field.proto.defaultValue !== ""

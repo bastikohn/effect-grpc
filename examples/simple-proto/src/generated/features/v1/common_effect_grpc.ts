@@ -3,32 +3,10 @@
 /* eslint-disable */
 
 import { Schema } from "effect";
-import { CodegenSupport } from "@effect-grpc/effect-grpc";
 
 export const FeatureUserSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
 });
 export type FeatureUser = Schema.Schema.Type<typeof FeatureUserSchema>;
-
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromFeatureUser = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-  name: (CodegenSupport.readField(message, "name")) as string,
-});
-
-export const toFeatureUser = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-    name: (CodegenSupport.readField(message, "name")) as string,
-  });
-};
 

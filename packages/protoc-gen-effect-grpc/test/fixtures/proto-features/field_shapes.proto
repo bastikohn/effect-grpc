@@ -4,6 +4,7 @@ package features.v1;
 
 import "google/protobuf/any.proto";
 import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
@@ -38,12 +39,21 @@ message FieldShapeValues {
     google.protobuf.Timestamp created_at = 15;
     google.protobuf.StringValue note = 16;
     State state = 17;
+    google.protobuf.Struct details = 27;
   }
 
   map<int32, string> labels_by_number = 18;
   map<int32, State> states_by_number = 19;
   map<string, State> states_by_name = 20;
   map<int32, FieldShapeChild> children_by_number = 21;
+
+  // Positions where protobuf-es keeps a wrapper as its `{ value }` message
+  // but still represents a Struct as a JSON object.
+  repeated google.protobuf.Timestamp timestamps = 22;
+  repeated google.protobuf.Int64Value totals = 23;
+  map<string, google.protobuf.BoolValue> flags_by_name = 24;
+  repeated google.protobuf.Struct documents = 25;
+  google.protobuf.Empty nothing = 26;
 }
 
 message FieldShapeChild {

@@ -69,18 +69,17 @@ describe("plugin fixture", () => {
     expect(content).toMatchSnapshot();
   });
 
-  it("omits readField and compact when every message is empty", () => {
+  it("emits GrpcSchema.Empty for every field-less message", () => {
     const response = plugin.run(fixtureRequest([], { emptyMessages: true }));
 
     const content = response.file[0]?.content;
-    expect(content).not.toContain("readField");
-    expect(content).not.toContain("compact");
     expect(content).toContain(
-      "export const fromGetUserRequest = (_message: unknown): unknown => ({});",
+      "export const GetUserRequestSchema = GrpcSchema.Empty;",
     );
     expect(content).toContain(
-      "export const toGetUserRequest = (_value: unknown): Record<string, unknown> => ({});",
+      "export type GetUserRequest = Schema.Schema.Type<typeof GetUserRequestSchema>;",
     );
+    expect(content).toContain("export const UserSchema = GrpcSchema.Empty;");
   });
 
   it("emits the annotated Schema.suspend for a recursive self-edge", () => {
@@ -139,13 +138,11 @@ describe("plugin fixture", () => {
     const content = response.file[0]?.content;
     // Local declarations keep their names...
     expect(content).toContain("export const UserSchema = Schema.Struct({");
-    expect(content).toContain("export const fromUser = ");
     // ...and every foreign same-name import is aliased.
     expect(content).toContain("UserSchema as UserSchema$1");
     expect(content).toContain("import type { User as User$1 }");
     expect(content).toContain("friend: Schema.optional(UserSchema$1)");
     expect(content).toContain("successSchema: UserSchema$1,");
-    expect(content).toContain("fromGrpcResponse: fromUser$1,");
     expect(content).toContain("Effect.Effect<User$1, UserServiceClientError>");
   });
 
@@ -212,13 +209,10 @@ describe("plugin fixture", () => {
     );
 
     expect(response.file[0]?.content).toContain(
-      "export const Grpc$GoogleProtobufEmptySchema = Schema.Struct({});",
+      "export const Grpc$GoogleProtobufEmptySchema = GrpcSchema.Empty;",
     );
     expect(response.file[0]?.content).toContain(
       "payloadSchema: Grpc$GoogleProtobufEmptySchema",
-    );
-    expect(response.file[0]?.content).toContain(
-      "toGrpcRequest: toGrpc$GoogleProtobufEmpty",
     );
   });
 
@@ -239,22 +233,16 @@ describe("plugin fixture", () => {
     );
 
     expect(response.file[0]?.content).toContain(
-      "export const Grpc$GoogleProtobufDurationSchema = Schema.Duration;",
+      "export const Grpc$GoogleProtobufDurationSchema = GrpcSchema.Duration;",
     );
     expect(response.file[0]?.content).toContain(
-      "export const Grpc$GoogleProtobufBoolValueSchema = Schema.Boolean;",
+      "export const Grpc$GoogleProtobufBoolValueSchema = GrpcSchema.BoolValue;",
     );
     expect(response.file[0]?.content).toContain(
       "payloadSchema: Grpc$GoogleProtobufBoolValueSchema",
     );
     expect(response.file[0]?.content).toContain(
       "successSchema: Grpc$GoogleProtobufDurationSchema",
-    );
-    expect(response.file[0]?.content).toContain(
-      "toGrpcRequest: toGrpc$GoogleProtobufBoolValueMessage",
-    );
-    expect(response.file[0]?.content).toContain(
-      "fromGrpcResponse: fromGrpc$GoogleProtobufDuration",
     );
   });
 
@@ -284,9 +272,6 @@ describe("plugin fixture", () => {
 
     expect(response.file[0]?.content).toContain(
       "labels: Schema.Record(Schema.Number, Schema.String)",
-    );
-    expect(response.file[0]?.content).toContain(
-      "map(([key, value]) => [Number(key), (value) as string])",
     );
   });
 
@@ -330,7 +315,6 @@ describe("plugin fixture", () => {
     expect(response.file[0]?.content).toContain(
       "states: Schema.Record(Schema.String, KindSchema)",
     );
-    expect(response.file[0]?.content).toContain("value as Kind");
   });
 
   it("supports enum oneof fields", () => {
@@ -382,10 +366,7 @@ describe("plugin fixture", () => {
     );
 
     expect(response.file[0]?.content).toContain(
-      "payload: Schema.optional(Schema.Struct({ typeUrl: Schema.String, value: Schema.String }))",
-    );
-    expect(response.file[0]?.content).toContain(
-      "const fromGrpc$GoogleProtobufAny",
+      "payload: Schema.optional(GrpcSchema.Any)",
     );
   });
 
@@ -467,7 +448,7 @@ const fixtureRequest = (
     readonly methodInputType?: string;
     readonly methodOutputType?: string;
     readonly parameter?: string;
-    /** Strip every message's fields (`readsFields === false`). */
+    /** Strip every message's fields. */
     readonly emptyMessages?: boolean;
   },
 ) =>
@@ -507,8 +488,8 @@ const fixtureRequest = (
               : [
                   field("id", 1, FieldDescriptorProto_Type.STRING),
                   field("name", 2, FieldDescriptorProto_Type.STRING),
-                  // A singular numeric scalar keeps `Schema.Number` and the
-                  // `as number` converter cast pinned in the buf-free tier.
+                  // A singular numeric scalar keeps `Schema.Number` pinned in
+                  // the buf-free tier.
                   field("count", 3, FieldDescriptorProto_Type.INT32),
                 ],
           }),

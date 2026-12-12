@@ -14,7 +14,7 @@ import { FeatureSet_FieldPresence } from "@bufbuild/protobuf/wkt";
 import { createEcmaScriptPlugin } from "@bufbuild/protoplugin";
 
 import { generateFile } from "./generate.js";
-import { effectFileName, grpcEmptyName, grpcWellKnownName } from "./naming.js";
+import { effectFileName, grpcWellKnownName } from "./naming.js";
 import {
   isWellKnownType,
   methodKindModel,
@@ -106,7 +106,7 @@ const enumModel = (desc: DescEnum): EnumModel => ({
 const messageModel = (message: DescMessage): MessageModel => ({
   name: declName(message),
   fields: message.members.map((member) =>
-    member.kind === "oneof" ? oneofModel(message, member) : fieldModel(member),
+    member.kind === "oneof" ? oneofModel(member) : fieldModel(member),
   ),
 });
 
@@ -211,10 +211,9 @@ const mapKeyModel = (
   }
 };
 
-const oneofModel = (message: DescMessage, oneof: DescOneof): FieldModel => ({
+const oneofModel = (oneof: DescOneof): FieldModel => ({
   kind: "oneof",
   name: oneof.localName,
-  converterName: `${declName(message)}_${oneof.localName}`,
   cases: oneof.fields.map(oneofCaseModel),
 });
 
@@ -241,10 +240,6 @@ const methodTypeModel = (
   method: DescMethod,
   message: DescMessage,
 ): MethodTypeModel => {
-  switch (message.typeName) {
-    case "google.protobuf.Empty":
-      return { name: grpcEmptyName, wellKnown: "empty" };
-  }
   const kind = wellKnownKind(message.typeName);
   if (kind) {
     return { name: grpcWellKnownName(kind), wellKnown: kind };

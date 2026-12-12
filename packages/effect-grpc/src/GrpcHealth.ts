@@ -3,11 +3,12 @@ import {
   Effect,
   Layer,
   Schema,
+  SchemaTransformation,
   Stream,
   SubscriptionRef,
 } from "effect";
 
-import * as CodegenSupport from "./CodegenSupport.js";
+import type * as CodegenSupport from "./CodegenSupport.js";
 import * as GrpcInvoker from "./GrpcInvoker.js";
 import type * as GrpcMethodRegistry from "./GrpcMethodRegistry.js";
 import type { ServeAllService } from "./GrpcNodeServer.js";
@@ -53,6 +54,20 @@ const ServingStatuses = [
 export const ServingStatusSchema = Schema.Literals(ServingStatuses);
 export type ServingStatus = Schema.Schema.Type<typeof ServingStatusSchema>;
 
+/**
+ * A status as the wire carries it: the enum number. A number this version
+ * does not know decodes to `UNKNOWN`, as the protocol asks of clients.
+ */
+const ServingStatusFromCode = Schema.Number.pipe(
+  Schema.decodeTo(
+    ServingStatusSchema,
+    SchemaTransformation.transform({
+      decode: (code) => ServingStatuses[code] ?? "UNKNOWN",
+      encode: (status) => ServingStatuses.indexOf(status),
+    }),
+  ),
+);
+
 export const HealthCheckRequestSchema = Schema.Struct({
   service: Schema.String,
 });
@@ -61,36 +76,11 @@ export type HealthCheckRequest = Schema.Schema.Type<
 >;
 
 export const HealthCheckResponseSchema = Schema.Struct({
-  status: ServingStatusSchema,
+  status: ServingStatusFromCode,
 });
 export type HealthCheckResponse = Schema.Schema.Type<
   typeof HealthCheckResponseSchema
 >;
-
-/** Wire enum value of a status name; unknown names fall back to `UNKNOWN`. */
-const servingStatusCode = (name: unknown): number => {
-  const code = ServingStatuses.indexOf(name as ServingStatus);
-  return code < 0 ? 0 : code;
-};
-
-const servingStatusFromCode = (code: unknown): ServingStatus =>
-  ServingStatuses[code as number] ?? "UNKNOWN";
-
-const fromHealthCheckRequest = (message: unknown): unknown => ({
-  service: (CodegenSupport.readField(message, "service") ?? "") as string,
-});
-
-const toHealthCheckRequest = (value: unknown): Record<string, unknown> => ({
-  service: (CodegenSupport.readField(value, "service") ?? "") as string,
-});
-
-const fromHealthCheckResponse = (message: unknown): unknown => ({
-  status: servingStatusFromCode(CodegenSupport.readField(message, "status")),
-});
-
-const toHealthCheckResponse = (value: unknown): Record<string, unknown> => ({
-  status: servingStatusCode(CodegenSupport.readField(value, "status")),
-});
 
 export const HealthGrpcRegistry = new Map<
   string,
@@ -105,10 +95,6 @@ export const HealthGrpcRegistry = new Map<
       localName: "check",
       payloadSchema: HealthCheckRequestSchema,
       successSchema: HealthCheckResponseSchema,
-      toGrpcRequest: toHealthCheckRequest,
-      fromGrpcRequest: fromHealthCheckRequest,
-      toGrpcResponse: toHealthCheckResponse,
-      fromGrpcResponse: fromHealthCheckResponse,
     },
   ],
   [
@@ -120,10 +106,6 @@ export const HealthGrpcRegistry = new Map<
       localName: "watch",
       payloadSchema: HealthCheckRequestSchema,
       successSchema: HealthCheckResponseSchema,
-      toGrpcRequest: toHealthCheckRequest,
-      fromGrpcRequest: fromHealthCheckRequest,
-      toGrpcResponse: toHealthCheckResponse,
-      fromGrpcResponse: fromHealthCheckResponse,
     },
   ],
 ]);

@@ -22,7 +22,7 @@ const reservedHeaderPrefix = "x-effect-grpc-";
  * conforming peer drops or rejects those, which is a far worse failure than
  * a local `invalid_argument`.
  */
-const legalKey = /^[0-9a-z_.\-]+$/;
+const legalKey = /^[0-9a-z_.-]+$/;
 const legalAsciiValue = /^[ -~]*$/;
 
 /**

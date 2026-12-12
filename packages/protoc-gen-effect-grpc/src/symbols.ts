@@ -21,6 +21,7 @@ export const CodegenSupport = createImportSymbol(
   runtimePackage,
 );
 export const GrpcInvoker = createImportSymbol("GrpcInvoker", runtimePackage);
+export const GrpcSchema = createImportSymbol("GrpcSchema", runtimePackage);
 export const GrpcMethodRegistry = createImportSymbol(
   "GrpcMethodRegistry",
   runtimePackage,
@@ -33,15 +34,6 @@ export const GrpcStatusError = createImportSymbol(
   "GrpcStatusError",
   runtimePackage,
 );
-
-export const Buffer = createImportSymbol("Buffer", "node:buffer");
-
-export const fromJson = createImportSymbol("fromJson", "@bufbuild/protobuf");
-export const toJson = createImportSymbol("toJson", "@bufbuild/protobuf");
-
-/** A protobuf-es well-known schema, e.g. `StructSchema`. */
-export const wktSchema = (schemaName: string): ImportSymbol =>
-  createImportSymbol(schemaName, "@bufbuild/protobuf/wkt");
 
 // Sibling generated files are addressed project-root relative with a `.js`
 // ending; protoplugin relativizes the path to the importing file and rewrites

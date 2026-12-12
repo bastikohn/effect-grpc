@@ -1,5 +1,5 @@
 import type { DescService } from "@bufbuild/protobuf";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 
 import type {
@@ -7,6 +7,7 @@ import type {
   GrpcMethodKind,
 } from "../src/GrpcMethodRegistry.js";
 import * as MethodRegistry from "../src/GrpcMethodRegistry.js";
+import * as GrpcSchema from "../src/GrpcSchema.js";
 import type * as GrpcStatusError from "../src/GrpcStatusError.js";
 
 const service = { typeName: "test.Svc" } as DescService;
@@ -17,15 +18,11 @@ const entry = (tag: string, kind: GrpcMethodKind): GrpcMethodEntry =>
     tag,
     service,
     localName: tag.split("/")[1] ?? tag,
-    payloadSchema: Schema.String,
-    successSchema: Schema.Number,
-    toGrpcRequest: (encoded: unknown) => ({ value: encoded }),
-    fromGrpcRequest: (message: unknown) =>
-      (message as { readonly value: unknown }).value,
-    toGrpcResponse: (encoded: unknown) => ({ value: encoded }),
-    fromGrpcResponse: (message: unknown) =>
-      (message as { readonly value: unknown }).value,
-  }) as unknown as GrpcMethodEntry;
+    // Wrapper codecs: the domain value is the bare scalar, the wire message
+    // is `{ value }` — two sides that differ, so a round trip proves a pass.
+    payloadSchema: GrpcSchema.StringValue,
+    successSchema: GrpcSchema.Int32Value,
+  }) satisfies GrpcMethodEntry;
 
 const registryOf = (...entries: ReadonlyArray<GrpcMethodEntry>) =>
   new Map(entries.map((e) => [e.tag, e]));
@@ -85,7 +82,7 @@ describe("groupByService", () => {
 describe("conversions", () => {
   const unary = entry("test.Svc/Unary", "unary");
 
-  it("round trips domain values through the wire converters", async () => {
+  it("round trips domain values through the method schemas", async () => {
     const results = await Effect.runPromise(
       Effect.all([
         MethodRegistry.encodeRequest(unary, "req"),

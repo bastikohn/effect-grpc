@@ -1,5 +1,19 @@
 import { pathToFileURL } from "node:url";
 
+import {
+  create,
+  type DescMessage,
+  fromBinary,
+  toBinary,
+} from "@bufbuild/protobuf";
+import {
+  AnySchema,
+  BoolValueSchema,
+  DurationSchema,
+  EmptySchema,
+  StructSchema,
+  TimestampSchema,
+} from "@bufbuild/protobuf/wkt";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -8,23 +22,48 @@ import {
   runTypecheck,
   writeTypecheckSource,
 } from "./protoFeatureFixtures.js";
-import { Schema } from "../../effect-grpc/node_modules/effect/dist/index.js";
+import {
+  Duration,
+  Schema,
+} from "../../effect-grpc/node_modules/effect/dist/index.js";
 
-interface ConverterEntry {
-  readonly fromGrpcRequest: (message: unknown) => unknown;
-  readonly toGrpcRequest: (message: unknown) => unknown;
+interface SchemaEntry {
+  readonly payloadSchema: Schema.Codec<unknown, unknown>;
 }
 
-const registryEntry = async (
+/**
+ * A generated method's request schema, exercised against real protobuf-es
+ * messages: `encode` hands the encoded side to `create()` like the runtime
+ * does, `decode` reads a message, and `roundTrip` goes through the binary
+ * wire format in between.
+ */
+const methodCodec = async (
   feature: GeneratedProtoFeature,
   registryName: string,
-  tag: string,
+  method: string,
+  type: DescMessage | string,
 ) => {
   const generated = await import(pathToFileURL(feature.effectFile).href);
-  const registry = generated[registryName] as Map<string, ConverterEntry>;
-  const entry = registry.get(tag);
-  if (!entry) throw new Error(`missing registry entry: ${tag}`);
-  return { entry, generated };
+  const pb = await import(
+    pathToFileURL(feature.effectFile.replace(/_effect_grpc\.ts$/, "_pb.ts"))
+      .href
+  );
+  const registry = generated[registryName] as Map<string, SchemaEntry>;
+  const entry = [...registry.entries()].find(([tag]) =>
+    tag.endsWith(`/${method}`),
+  )?.[1];
+  if (!entry) throw new Error(`missing registry entry: ${method}`);
+  const desc: DescMessage =
+    typeof type === "string" ? pb[`${type}Schema`] : type;
+
+  const encode = (value: unknown) =>
+    create(desc, Schema.encodeUnknownSync(entry.payloadSchema)(value) as never);
+  const decode = (message: unknown) =>
+    Schema.decodeUnknownSync(entry.payloadSchema)(message);
+  const roundTrip = (value: unknown) =>
+    decode(fromBinary(desc, toBinary(desc, encode(value))));
+  const message = (init: object = {}) => create(desc, init as never);
+  return { encode, decode, roundTrip, message, generated, pb };
 };
 
 const expectSnapshot = (
@@ -35,380 +74,249 @@ const expectSnapshot = (
   expect([...feature.files.entries()]).toMatchSnapshot();
 };
 
+const importedMessages = {
+  primary: "imported_messages.proto",
+  protoFiles: ["imported_common.proto", "imported_messages.proto"],
+};
+const crossPackage = {
+  primary: "cross_package.proto",
+  protoFiles: ["cross_package_common.proto", "cross_package.proto"],
+};
+const sameName = {
+  primary: "same_name.proto",
+  protoFiles: ["same_name_common.proto", "same_name.proto"],
+};
+
+/** A typecheck source line proving a domain value fits a generated schema. */
+const encodes = (schema: string, value: string) =>
+  `Schema.encodeSync(${schema})(${value});`;
+
 describe("proto feature fixtures", () => {
   it("snapshots generated output", () => {
     expectSnapshot("repeated_scalars");
     expectSnapshot("repeated_messages");
     expectSnapshot("enums");
-    expectSnapshot("imported_messages", {
-      primary: "imported_messages.proto",
-      protoFiles: ["imported_common.proto", "imported_messages.proto"],
-    });
+    expectSnapshot("imported_messages", importedMessages);
     expectSnapshot("int64_bigint");
     expectSnapshot("well_known_types");
     expectSnapshot("field_shapes");
     expectSnapshot("maps");
     expectSnapshot("oneofs");
     expectSnapshot("nested_messages");
-    expectSnapshot("cross_package", {
-      primary: "cross_package.proto",
-      protoFiles: ["cross_package_common.proto", "cross_package.proto"],
-    });
+    expectSnapshot("cross_package", crossPackage);
     expectSnapshot("optional_scalars");
     expectSnapshot("empty_messages");
     expectSnapshot("bytes_collision");
-    expectSnapshot("same_name", {
-      primary: "same_name.proto",
-      protoFiles: ["same_name_common.proto", "same_name.proto"],
-    });
+    expectSnapshot("same_name", sameName);
   }, 120_000);
 
   it("typechecks generated output", () => {
-    writeTypecheckSource(
-      generateProtoFeature("repeated_scalars"),
-      [
-        'import { create } from "@bufbuild/protobuf";',
-        'import { RepeatedScalarsSchema as RepeatedScalarsPbSchema } from "./repeated_scalars_pb.js";',
-        "import {",
-        "  RepeatedScalarFeatureGrpcRegistry,",
-        "  type RepeatedScalars,",
-        '} from "./repeated_scalars_effect_grpc.js";',
-        "",
-        "const value: RepeatedScalars = {",
-        '  tags: ["alpha"],',
-        "  flags: [true],",
-        "  blobs: [new Uint8Array([1, 2])],",
-        "  scores: [1],",
-        "  counts: [2],",
-        "  ratios: [1.5],",
-        "  weights: [2.5],",
-        "};",
-        'const entry = RepeatedScalarFeatureGrpcRegistry.get("features.v1.RepeatedScalarFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(RepeatedScalarsPbSchema, entry.toGrpcRequest(value));",
-        "",
-      ].join("\n"),
-    );
-    writeTypecheckSource(
-      generateProtoFeature("repeated_messages"),
-      [
-        'import { UserListSchema as UserListPbSchema } from "./repeated_messages_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        "import {",
-        "  RepeatedMessageFeatureGrpcRegistry,",
-        "  type UserList,",
-        '} from "./repeated_messages_effect_grpc.js";',
-        'const value: UserList = { users: [{ id: "1", addresses: [{ city: "Berlin" }] }] };',
-        'const entry = RepeatedMessageFeatureGrpcRegistry.get("features.v1.RepeatedMessageFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(UserListPbSchema, entry.toGrpcRequest(value));",
-        "",
-      ].join("\n"),
-    );
-    writeTypecheckSource(
-      generateProtoFeature("enums"),
-      [
-        'import { EnumUserSchema as EnumUserPbSchema } from "./enums_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        'import { EnumFeatureGrpcRegistry, type EnumUser, type UserState } from "./enums_effect_grpc.js";',
-        "const state: UserState = 1;",
-        'const value: EnumUser = { id: "1", state, history: [state, 2] };',
-        'const entry = EnumFeatureGrpcRegistry.get("features.v1.EnumFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(EnumUserPbSchema, entry.toGrpcRequest(value));",
-        "",
-      ].join("\n"),
-    );
-    writeTypecheckSource(
-      generateProtoFeature("imported_messages", {
-        primary: "imported_messages.proto",
-        protoFiles: ["imported_common.proto", "imported_messages.proto"],
-      }),
-      [
-        'import { GetImportedUserResponseSchema as ResponsePbSchema } from "./imported_messages_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        'import type { ImportedUser } from "./imported_common_effect_grpc.js";',
-        'import { ImportedMessageFeatureGrpcRegistry, type GetImportedUserResponse } from "./imported_messages_effect_grpc.js";',
-        'const user: ImportedUser = { id: "1", name: "Ada" };',
-        "const value: GetImportedUserResponse = { user, state: 1 };",
-        'const entry = ImportedMessageFeatureGrpcRegistry.get("features.v1.ImportedMessageFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(ResponsePbSchema, entry.toGrpcRequest(value));",
-        "",
-      ].join("\n"),
-    );
-    writeTypecheckSource(
-      generateProtoFeature("int64_bigint"),
-      [
-        'import { Int64ScalarsSchema as Int64ScalarsPbSchema } from "./int64_bigint_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        'import { Int64BigintFeatureGrpcRegistry, type Int64Scalars } from "./int64_bigint_effect_grpc.js";',
-        "const value: Int64Scalars = { id: 1n, count: 2n, delta: -3n, hash: 4n, value: -5n };",
-        'const entry = Int64BigintFeatureGrpcRegistry.get("features.v1.Int64BigintFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(Int64ScalarsPbSchema, entry.toGrpcRequest(value));",
-        "",
-      ].join("\n"),
-    );
-    writeTypecheckSource(
-      generateProtoFeature("well_known_types"),
-      [
-        'import { Duration } from "effect";',
-        'import { WellKnownValuesSchema as WellKnownValuesPbSchema } from "./well_known_types_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        'import { WellKnownTypeFeatureGrpcRegistry, type Grpc$GoogleProtobufBoolValue, type Grpc$GoogleProtobufDuration, type Grpc$GoogleProtobufTimestamp, type WellKnownValues } from "./well_known_types_effect_grpc.js";',
-        "const value: WellKnownValues = { createdAt: new Date(0), timeout: Duration.seconds(1), enabled: true };",
-        "const timestamp: Grpc$GoogleProtobufTimestamp = new Date(0);",
-        "const duration: Grpc$GoogleProtobufDuration = Duration.seconds(1);",
-        "const boolValue: Grpc$GoogleProtobufBoolValue = true;",
-        'const entry = WellKnownTypeFeatureGrpcRegistry.get("features.v1.WellKnownTypeFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(WellKnownValuesPbSchema, entry.toGrpcRequest(value));",
-        'const timestampEntry = WellKnownTypeFeatureGrpcRegistry.get("features.v1.WellKnownTypeFeature/EchoTimestamp");',
-        'if (!timestampEntry) throw new Error("missing timestamp registry entry");',
-        "timestampEntry.toGrpcRequest(timestamp);",
-        'const durationEntry = WellKnownTypeFeatureGrpcRegistry.get("features.v1.WellKnownTypeFeature/EchoDuration");',
-        'if (!durationEntry) throw new Error("missing duration registry entry");',
-        "durationEntry.toGrpcRequest(duration);",
-        'const boolValueEntry = WellKnownTypeFeatureGrpcRegistry.get("features.v1.WellKnownTypeFeature/EchoBoolValue");',
-        'if (!boolValueEntry) throw new Error("missing bool value registry entry");',
-        "boolValueEntry.toGrpcRequest(boolValue);",
-        "",
-      ].join("\n"),
-    );
-    writeTypecheckSource(
-      generateProtoFeature("field_shapes"),
-      [
-        'import { Duration } from "effect";',
-        'import { FieldShapeValuesSchema as FieldShapeValuesPbSchema } from "./field_shapes_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        "import {",
-        "  FieldShapeFeatureGrpcRegistry,",
-        "  type FieldShapeValues,",
-        '} from "./field_shapes_effect_grpc.js";',
-        "const value: FieldShapeValues = {",
-        "  ratio: 1.5,",
-        "  score: 2.5,",
-        "  count: 3,",
-        "  total: 4n,",
-        "  size: 5,",
-        "  serial: 6n,",
-        '  label: "sample",',
-        "  blob: new Uint8Array([1, 2]),",
-        '  payload: { typeUrl: "type.googleapis.com/example.Payload", value: "AwQ=" },',
-        "  metadata: { enabled: true },",
-        "  dynamicValue: { nested: false },",
-        '  listValue: [1, "two"],',
-        '  updateMask: "fooBar,baz",',
-        '  choice: { case: "timeout", value: Duration.seconds(1) },',
-        '  labelsByNumber: { 1: "one" },',
-        "  statesByNumber: { 2: 1 },",
-        "  statesByName: { ready: 1 },",
-        '  childrenByNumber: { 3: { id: "child" } },',
-        "};",
-        'const entry = FieldShapeFeatureGrpcRegistry.get("features.v1.FieldShapeFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(FieldShapeValuesPbSchema, entry.toGrpcRequest(value));",
-        "",
-      ].join("\n"),
-    );
-    writeTypecheckSource(
-      generateProtoFeature("maps"),
-      [
-        'import { MapValuesSchema as MapValuesPbSchema } from "./maps_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        'import { MapFeatureGrpcRegistry, type MapValues } from "./maps_effect_grpc.js";',
-        'const value: MapValues = { labels: { env: "test" }, counts: { seen: 1 }, users: { one: { id: "1" } } };',
-        'const entry = MapFeatureGrpcRegistry.get("features.v1.MapFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(MapValuesPbSchema, entry.toGrpcRequest(value));",
-        "",
-      ].join("\n"),
-    );
-    writeTypecheckSource(
-      generateProtoFeature("oneofs"),
-      [
-        'import { SearchRequestSchema as SearchRequestPbSchema } from "./oneofs_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        'import { OneofFeatureGrpcRegistry, type SearchRequest } from "./oneofs_effect_grpc.js";',
-        'const value: SearchRequest = { query: { case: "user", value: { id: "1" } } };',
-        'const entry = OneofFeatureGrpcRegistry.get("features.v1.OneofFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(SearchRequestPbSchema, entry.toGrpcRequest(value));",
-        "",
-      ].join("\n"),
-    );
-    writeTypecheckSource(
-      generateProtoFeature("nested_messages"),
-      [
-        'import { NestedOuterSchema as NestedOuterPbSchema } from "./nested_messages_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        "import {",
-        "  NestedMessageFeatureGrpcRegistry,",
-        "  type NestedOuter,",
-        "  type NestedOuter_Inner,",
-        '} from "./nested_messages_effect_grpc.js";',
-        'const inner: NestedOuter_Inner = { id: "1", status: 1 };',
-        "const value: NestedOuter = {",
-        "  inner,",
-        "  items: [inner],",
-        "  byId: { one: inner },",
-        '  choice: { case: "picked", value: inner },',
-        "};",
-        'const entry = NestedMessageFeatureGrpcRegistry.get("features.v1.NestedMessageFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(NestedOuterPbSchema, entry.toGrpcRequest(value));",
-        "",
-      ].join("\n"),
-    );
-    writeTypecheckSource(
-      generateProtoFeature("cross_package", {
-        primary: "cross_package.proto",
-        protoFiles: ["cross_package_common.proto", "cross_package.proto"],
-      }),
-      [
-        'import { CrossPackageRequestSchema as RequestPbSchema } from "./cross_package_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        'import type { CommonUser } from "./cross_package_common_effect_grpc.js";',
-        "import {",
-        "  CrossPackageFeatureGrpcRegistry,",
-        "  type CrossPackageRequest,",
-        '} from "./cross_package_effect_grpc.js";',
-        'const user: CommonUser = { id: "1", state: 1 };',
-        "const value: CrossPackageRequest = {",
-        "  user,",
-        "  users: [user],",
-        "  byId: { one: user },",
-        "  state: 1,",
-        "  states: [1],",
-        '  choice: { case: "picked", value: user },',
-        "};",
-        'const entry = CrossPackageFeatureGrpcRegistry.get("features.v1.CrossPackageFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(RequestPbSchema, entry.toGrpcRequest(value));",
-        "",
-      ].join("\n"),
-    );
-    writeTypecheckSource(
-      generateProtoFeature("optional_scalars"),
-      [
-        'import { OptionalScalarsSchema as OptionalScalarsPbSchema } from "./optional_scalars_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        "import {",
-        "  OptionalScalarFeatureGrpcRegistry,",
-        "  type OptionalScalars,",
-        '} from "./optional_scalars_effect_grpc.js";',
-        "const value: OptionalScalars = {",
-        '  name: "a",',
-        "  enabled: true,",
-        "  blob: new Uint8Array([1, 2]),",
-        "  score: 1,",
-        "  total: 2n,",
-        "  state: 1,",
-        "};",
-        "const empty: OptionalScalars = {};",
-        'const entry = OptionalScalarFeatureGrpcRegistry.get("features.v1.OptionalScalarFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(OptionalScalarsPbSchema, entry.toGrpcRequest(value));",
-        "create(OptionalScalarsPbSchema, entry.toGrpcRequest(empty));",
-        "",
-      ].join("\n"),
-    );
+    const stage = (
+      feature: GeneratedProtoFeature,
+      lines: ReadonlyArray<string>,
+    ) =>
+      writeTypecheckSource(
+        feature,
+        ['import { Schema } from "effect";', ...lines, ""].join("\n"),
+      );
+
+    stage(generateProtoFeature("repeated_scalars"), [
+      'import { RepeatedScalarsSchema, type RepeatedScalars } from "./repeated_scalars_effect_grpc.js";',
+      "const value: RepeatedScalars = {",
+      '  tags: ["alpha"],',
+      "  flags: [true],",
+      "  blobs: [new Uint8Array([1, 2])],",
+      "  scores: [1],",
+      "  counts: [2],",
+      "  ratios: [1.5],",
+      "  weights: [2.5],",
+      "};",
+      encodes("RepeatedScalarsSchema", "value"),
+    ]);
+    stage(generateProtoFeature("repeated_messages"), [
+      'import { UserListSchema, type UserList } from "./repeated_messages_effect_grpc.js";',
+      'const value: UserList = { users: [{ id: "1", addresses: [{ city: "Berlin" }] }] };',
+      encodes("UserListSchema", "value"),
+    ]);
+    stage(generateProtoFeature("enums"), [
+      'import { EnumUserSchema, type EnumUser, type UserState } from "./enums_effect_grpc.js";',
+      "const state: UserState = 1;",
+      'const value: EnumUser = { id: "1", state, history: [state, 2] };',
+      encodes("EnumUserSchema", "value"),
+    ]);
+    stage(generateProtoFeature("imported_messages", importedMessages), [
+      'import type { ImportedUser } from "./imported_common_effect_grpc.js";',
+      'import { GetImportedUserResponseSchema, type GetImportedUserResponse } from "./imported_messages_effect_grpc.js";',
+      'const user: ImportedUser = { id: "1", name: "Ada" };',
+      "const value: GetImportedUserResponse = { user, state: 1 };",
+      encodes("GetImportedUserResponseSchema", "value"),
+    ]);
+    stage(generateProtoFeature("int64_bigint"), [
+      'import { Int64ScalarsSchema, type Int64Scalars } from "./int64_bigint_effect_grpc.js";',
+      "const value: Int64Scalars = { id: 1n, count: 2n, delta: -3n, hash: 4n, value: -5n };",
+      encodes("Int64ScalarsSchema", "value"),
+    ]);
+    stage(generateProtoFeature("well_known_types"), [
+      'import { Duration } from "effect";',
+      "import {",
+      "  Grpc$GoogleProtobufAnySchema,",
+      "  Grpc$GoogleProtobufBoolValueSchema,",
+      "  Grpc$GoogleProtobufDurationSchema,",
+      "  Grpc$GoogleProtobufEmptySchema,",
+      "  Grpc$GoogleProtobufStructSchema,",
+      "  Grpc$GoogleProtobufTimestampSchema,",
+      "  WellKnownValuesSchema,",
+      "  type Grpc$GoogleProtobufAny,",
+      "  type Grpc$GoogleProtobufBoolValue,",
+      "  type Grpc$GoogleProtobufDuration,",
+      "  type Grpc$GoogleProtobufEmpty,",
+      "  type Grpc$GoogleProtobufStruct,",
+      "  type Grpc$GoogleProtobufTimestamp,",
+      "  type WellKnownValues,",
+      '} from "./well_known_types_effect_grpc.js";',
+      "const value: WellKnownValues = { createdAt: new Date(0), timeout: Duration.seconds(1), enabled: true };",
+      "const timestamp: Grpc$GoogleProtobufTimestamp = new Date(0);",
+      "const duration: Grpc$GoogleProtobufDuration = Duration.seconds(1);",
+      "const boolValue: Grpc$GoogleProtobufBoolValue = true;",
+      "const struct: Grpc$GoogleProtobufStruct = { nested: [1, null] };",
+      'const any: Grpc$GoogleProtobufAny = { typeUrl: "type.googleapis.com/x.Y", value: new Uint8Array([1]) };',
+      "const empty: Grpc$GoogleProtobufEmpty = {};",
+      encodes("WellKnownValuesSchema", "value"),
+      encodes("Grpc$GoogleProtobufTimestampSchema", "timestamp"),
+      encodes("Grpc$GoogleProtobufDurationSchema", "duration"),
+      encodes("Grpc$GoogleProtobufBoolValueSchema", "boolValue"),
+      encodes("Grpc$GoogleProtobufStructSchema", "struct"),
+      encodes("Grpc$GoogleProtobufAnySchema", "any"),
+      encodes("Grpc$GoogleProtobufEmptySchema", "empty"),
+    ]);
+    stage(generateProtoFeature("field_shapes"), [
+      'import { Duration } from "effect";',
+      'import { FieldShapeValuesSchema, type FieldShapeValues } from "./field_shapes_effect_grpc.js";',
+      "const value: FieldShapeValues = {",
+      "  ratio: 1.5,",
+      "  score: 2.5,",
+      "  count: 3,",
+      "  total: 4n,",
+      "  size: 5,",
+      "  serial: 6n,",
+      '  label: "sample",',
+      "  blob: new Uint8Array([1, 2]),",
+      '  payload: { typeUrl: "type.googleapis.com/example.Payload", value: new Uint8Array([3, 4]) },',
+      "  metadata: { enabled: true },",
+      "  dynamicValue: { nested: false },",
+      '  listValue: [1, "two"],',
+      '  updateMask: "fooBar,baz",',
+      '  choice: { case: "timeout", value: Duration.seconds(1) },',
+      '  labelsByNumber: { 1: "one" },',
+      "  statesByNumber: { 2: 1 },",
+      "  statesByName: { ready: 1 },",
+      '  childrenByNumber: { 3: { id: "child" } },',
+      "  timestamps: [new Date(0)],",
+      "  totals: [7n],",
+      "  flagsByName: { on: true },",
+      '  documents: [{ kind: "doc" }],',
+      "  nothing: {},",
+      "};",
+      encodes("FieldShapeValuesSchema", "value"),
+    ]);
+    stage(generateProtoFeature("maps"), [
+      'import { MapValuesSchema, type MapValues } from "./maps_effect_grpc.js";',
+      'const value: MapValues = { labels: { env: "test" }, counts: { seen: 1 }, users: { one: { id: "1" } } };',
+      encodes("MapValuesSchema", "value"),
+    ]);
+    stage(generateProtoFeature("oneofs"), [
+      'import { SearchRequestSchema, type SearchRequest } from "./oneofs_effect_grpc.js";',
+      'const value: SearchRequest = { query: { case: "user", value: { id: "1" } } };',
+      "const unset: SearchRequest = { query: { case: undefined } };",
+      encodes("SearchRequestSchema", "value"),
+      encodes("SearchRequestSchema", "unset"),
+    ]);
+    stage(generateProtoFeature("nested_messages"), [
+      "import {",
+      "  NestedOuterSchema,",
+      "  type NestedOuter,",
+      "  type NestedOuter_Inner,",
+      '} from "./nested_messages_effect_grpc.js";',
+      'const inner: NestedOuter_Inner = { id: "1", status: 1 };',
+      'const value: NestedOuter = { inner, items: [inner], byId: { one: inner }, choice: { case: "picked", value: inner } };',
+      encodes("NestedOuterSchema", "value"),
+    ]);
+    stage(generateProtoFeature("cross_package", crossPackage), [
+      'import type { CommonUser } from "./cross_package_common_effect_grpc.js";',
+      'import { CrossPackageRequestSchema, type CrossPackageRequest } from "./cross_package_effect_grpc.js";',
+      'const user: CommonUser = { id: "1", state: 1 };',
+      "const value: CrossPackageRequest = {",
+      "  user,",
+      "  users: [user],",
+      "  byId: { one: user },",
+      "  state: 1,",
+      "  states: [1],",
+      '  choice: { case: "picked", value: user },',
+      "};",
+      encodes("CrossPackageRequestSchema", "value"),
+    ]);
+    stage(generateProtoFeature("optional_scalars"), [
+      'import { OptionalScalarsSchema, type OptionalScalars } from "./optional_scalars_effect_grpc.js";',
+      'const value: OptionalScalars = { name: "a", enabled: true, blob: new Uint8Array([1, 2]), score: 1, total: 2n, state: 1 };',
+      "const empty: OptionalScalars = {};",
+      encodes("OptionalScalarsSchema", "value"),
+      encodes("OptionalScalarsSchema", "empty"),
+    ]);
     // Cross-package same-name collision: the importing file redeclares the
-    // generated name `Widget`, so the foreign schema/type/converters arrive
-    // under protoplugin's `$1` aliases. Only a typecheck proves the aliased
-    // import block and the aliased body references agree.
-    writeTypecheckSource(
-      generateProtoFeature("same_name", {
-        primary: "same_name.proto",
-        protoFiles: ["same_name_common.proto", "same_name.proto"],
-      }),
-      [
-        'import { WidgetSchema as WidgetPbSchema } from "./same_name_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        'import type { Widget as CommonWidget } from "./same_name_common_effect_grpc.js";',
-        'import { SameNameFeatureGrpcRegistry, type Widget } from "./same_name_effect_grpc.js";',
-        'const common: CommonWidget = { id: "common" };',
-        'const value: Widget = { id: "1", parent: common };',
-        'const entry = SameNameFeatureGrpcRegistry.get("features.v1.SameNameFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(WidgetPbSchema, entry.toGrpcRequest(value));",
-        'const commonEntry = SameNameFeatureGrpcRegistry.get("features.v1.SameNameFeature/EchoCommon");',
-        'if (!commonEntry) throw new Error("missing common registry entry");',
-        "commonEntry.toGrpcRequest(common);",
-        "",
-      ].join("\n"),
-    );
+    // generated name `Widget`, so the foreign schema and type arrive under
+    // protoplugin's `$1` aliases. Only a typecheck proves the aliased import
+    // block and the aliased body references agree.
+    stage(generateProtoFeature("same_name", sameName), [
+      'import { WidgetSchema as CommonWidgetSchema, type Widget as CommonWidget } from "./same_name_common_effect_grpc.js";',
+      'import { WidgetSchema, type Widget } from "./same_name_effect_grpc.js";',
+      'const common: CommonWidget = { id: "common" };',
+      'const value: Widget = { id: "1", parent: common };',
+      encodes("WidgetSchema", "value"),
+      encodes("CommonWidgetSchema", "common"),
+    ]);
     // Every message in this fixture is a legal proto name shadowing something
-    // the generator introduces itself: as a field it collided with a converter,
-    // and as a method input/output it was read back as the well-known it is
-    // named after, which declared its schema and type a second time. Only a
-    // typecheck sees those duplicate declarations.
-    writeTypecheckSource(
-      generateProtoFeature("bytes_collision"),
-      [
-        "import {",
-        "  BytesSchema as BytesPbSchema,",
-        "  GrpcGoogleProtobufEmptySchema as ShadowedEmptyPbSchema,",
-        "  GrpcGoogleProtobufTimestampSchema as ShadowedTimestampPbSchema,",
-        '} from "./bytes_collision_pb.js";',
-        'import { create } from "@bufbuild/protobuf";',
-        "import {",
-        "  BytesCollisionFeatureGrpcRegistry,",
-        "  type Bytes,",
-        "  type Choice,",
-        "  type Grpc$GoogleProtobufTimestamp,",
-        "  type GrpcGoogleProtobufBoolValue,",
-        "  type GrpcGoogleProtobufEmpty,",
-        "  type GrpcGoogleProtobufTimestamp,",
-        "  type Shadow,",
-        '} from "./bytes_collision_effect_grpc.js";',
-        "const value: Bytes = { data: new Uint8Array([1, 2]) };",
-        'const choice: Choice = { pick: { case: "blob", value } };',
-        // The message shadowing the well-known name keeps its own converter;
-        // its `at` field routes through the namespaced Timestamp one.
-        "const shadow: Shadow = { shadowed: { at: new Date(0) } };",
-        "const shadowedTimestamp: GrpcGoogleProtobufTimestamp = { at: new Date(0) };",
-        "const shadowedBoolValue: GrpcGoogleProtobufBoolValue = { enabled: true };",
-        'const shadowedEmpty: GrpcGoogleProtobufEmpty = { label: "b" };',
-        // The well-known the messages above are named after, in the same file.
-        "const timestamp: Grpc$GoogleProtobufTimestamp = new Date(0);",
-        'const entry = BytesCollisionFeatureGrpcRegistry.get("features.v1.BytesCollisionFeature/Echo");',
-        'if (!entry) throw new Error("missing registry entry");',
-        "create(BytesPbSchema, entry.toGrpcRequest(value));",
-        'const choiceEntry = BytesCollisionFeatureGrpcRegistry.get("features.v1.BytesCollisionFeature/EchoChoice");',
-        'if (!choiceEntry) throw new Error("missing choice registry entry");',
-        "choiceEntry.toGrpcRequest(choice);",
-        'const shadowEntry = BytesCollisionFeatureGrpcRegistry.get("features.v1.BytesCollisionFeature/EchoShadow");',
-        'if (!shadowEntry) throw new Error("missing shadow registry entry");',
-        "shadowEntry.toGrpcRequest(shadow);",
-        'const shadowedTimestampEntry = BytesCollisionFeatureGrpcRegistry.get("features.v1.BytesCollisionFeature/EchoShadowedTimestamp");',
-        'if (!shadowedTimestampEntry) throw new Error("missing shadowed timestamp registry entry");',
-        "create(ShadowedTimestampPbSchema, shadowedTimestampEntry.toGrpcRequest(shadowedTimestamp));",
-        'const shadowedBoolValueEntry = BytesCollisionFeatureGrpcRegistry.get("features.v1.BytesCollisionFeature/EchoShadowedBoolValue");',
-        'if (!shadowedBoolValueEntry) throw new Error("missing shadowed bool value registry entry");',
-        "shadowedBoolValueEntry.toGrpcRequest(shadowedBoolValue);",
-        'const shadowedEmptyEntry = BytesCollisionFeatureGrpcRegistry.get("features.v1.BytesCollisionFeature/EchoShadowedEmpty");',
-        'if (!shadowedEmptyEntry) throw new Error("missing shadowed empty registry entry");',
-        "create(ShadowedEmptyPbSchema, shadowedEmptyEntry.toGrpcRequest(shadowedEmpty));",
-        'const timestampEntry = BytesCollisionFeatureGrpcRegistry.get("features.v1.BytesCollisionFeature/EchoTimestamp");',
-        'if (!timestampEntry) throw new Error("missing timestamp registry entry");',
-        "timestampEntry.toGrpcRequest(timestamp);",
-        "",
-      ].join("\n"),
-    );
+    // the generator introduces itself: as a method input/output it was read
+    // back as the well-known it is named after, which declared its schema and
+    // type a second time. Only a typecheck sees duplicate declarations.
+    stage(generateProtoFeature("bytes_collision"), [
+      "import {",
+      "  BytesSchema,",
+      "  GrpcGoogleProtobufEmptySchema,",
+      "  GrpcGoogleProtobufTimestampSchema,",
+      "  type Bytes,",
+      "  type Choice,",
+      "  type Grpc$GoogleProtobufTimestamp,",
+      "  type GrpcGoogleProtobufBoolValue,",
+      "  type GrpcGoogleProtobufEmpty,",
+      "  type GrpcGoogleProtobufTimestamp,",
+      "  type Shadow,",
+      '} from "./bytes_collision_effect_grpc.js";',
+      "const value: Bytes = { data: new Uint8Array([1, 2]) };",
+      'const choice: Choice = { pick: { case: "blob", value } };',
+      "const shadow: Shadow = { shadowed: { at: new Date(0) } };",
+      "const shadowedTimestamp: GrpcGoogleProtobufTimestamp = { at: new Date(0) };",
+      "const shadowedBoolValue: GrpcGoogleProtobufBoolValue = { enabled: true };",
+      'const shadowedEmpty: GrpcGoogleProtobufEmpty = { label: "b" };',
+      // The well-known the messages above are named after, in the same file.
+      "const timestamp: Grpc$GoogleProtobufTimestamp = new Date(0);",
+      "void [choice, shadow, shadowedBoolValue, timestamp];",
+      encodes("BytesSchema", "value"),
+      encodes("GrpcGoogleProtobufTimestampSchema", "shadowedTimestamp"),
+      encodes("GrpcGoogleProtobufEmptySchema", "shadowedEmpty"),
+    ]);
 
     runTypecheck();
   }, 120_000);
 
-  it("converts repeated scalar fields through generated registry output", async () => {
-    const { entry } = await registryEntry(
+  it("round-trips repeated scalar fields", async () => {
+    const codec = await methodCodec(
       generateProtoFeature("repeated_scalars"),
       "RepeatedScalarFeatureGrpcRegistry",
-      "features.v1.RepeatedScalarFeature/Echo",
+      "Echo",
+      "RepeatedScalars",
     );
 
-    expect(entry.fromGrpcRequest({})).toEqual({
+    expect(codec.decode(codec.message())).toEqual({
       tags: [],
       flags: [],
       blobs: [],
@@ -417,27 +325,7 @@ describe("proto feature fixtures", () => {
       ratios: [],
       weights: [],
     });
-    expect(
-      entry.toGrpcRequest({
-        tags: undefined,
-        flags: undefined,
-        blobs: undefined,
-        scores: undefined,
-        counts: undefined,
-        ratios: undefined,
-        weights: undefined,
-      }),
-    ).toEqual({
-      tags: [],
-      flags: [],
-      blobs: [],
-      scores: [],
-      counts: [],
-      ratios: [],
-      weights: [],
-    });
-
-    const grpcValue = {
+    const value = {
       tags: ["alpha", "beta"],
       flags: [true, false],
       blobs: [new Uint8Array([1, 2])],
@@ -446,243 +334,176 @@ describe("proto feature fixtures", () => {
       ratios: [1.5],
       weights: [2.5],
     };
-    const encodedValue = {
-      ...grpcValue,
-      blobs: ["AQI="],
-    };
-
-    expect(entry.fromGrpcRequest(grpcValue)).toEqual(encodedValue);
-    expect(entry.toGrpcRequest(encodedValue)).toEqual(grpcValue);
+    expect(codec.encode(value)).toMatchObject(value);
+    expect(codec.roundTrip(value)).toEqual(value);
   });
 
-  it("converts repeated same-file message fields", async () => {
-    const { entry } = await registryEntry(
+  it("round-trips repeated same-file message fields", async () => {
+    const codec = await methodCodec(
       generateProtoFeature("repeated_messages"),
       "RepeatedMessageFeatureGrpcRegistry",
-      "features.v1.RepeatedMessageFeature/Echo",
+      "Echo",
+      "UserList",
     );
 
-    expect(entry.fromGrpcRequest({})).toEqual({ users: [] });
-    expect(entry.fromGrpcRequest({ users: [] })).toEqual({ users: [] });
-    expect(entry.toGrpcRequest({ users: undefined })).toEqual({ users: [] });
-    expect(entry.toGrpcRequest({ users: [] })).toEqual({ users: [] });
-    expect(
-      entry.fromGrpcRequest({
-        users: [{ id: "1", addresses: [{ city: "Berlin" }] }],
-      }),
-    ).toEqual({
-      users: [{ id: "1", addresses: [{ city: "Berlin" }] }],
-    });
-    expect(
-      entry.toGrpcRequest({
-        users: [{ id: "1", addresses: [{ city: "Berlin" }] }],
-      }),
-    ).toEqual({
-      users: [{ id: "1", addresses: [{ city: "Berlin" }] }],
-    });
+    expect(codec.decode(codec.message())).toEqual({ users: [] });
+    const value = { users: [{ id: "1", addresses: [{ city: "Berlin" }] }] };
+    expect(codec.roundTrip(value)).toEqual(value);
   });
 
-  it("converts enum fields and accepts forward-compatible values", async () => {
-    const { entry, generated } = await registryEntry(
+  it("round-trips enum fields and accepts forward-compatible values", async () => {
+    const codec = await methodCodec(
       generateProtoFeature("enums"),
       "EnumFeatureGrpcRegistry",
-      "features.v1.EnumFeature/Echo",
+      "Echo",
+      "EnumUser",
     );
 
-    expect(entry.fromGrpcRequest({ id: "1", state: 1 })).toEqual({
+    expect(codec.roundTrip({ id: "1", state: 1, history: [] })).toEqual({
       id: "1",
       state: 1,
       history: [],
     });
-    expect(entry.fromGrpcRequest({ id: "1", state: 99 })).toEqual({
-      id: "1",
-      state: 99,
-      history: [],
-    });
-    expect(
-      entry.fromGrpcRequest({ id: "1", state: 1, history: [1, 2, 99] }),
-    ).toEqual({ id: "1", state: 1, history: [1, 2, 99] });
-    expect(
-      entry.toGrpcRequest({ id: "1", state: 1, history: [1, 2, 99] }),
-    ).toEqual({ id: "1", state: 1, history: [1, 2, 99] });
-    expect(
-      Schema.decodeUnknownSync(generated.EnumUserSchema)({
-        id: "1",
-        state: 99,
-        history: [99],
-      }),
-    ).toEqual({ id: "1", state: 99, history: [99] });
+    const unknownValues = { id: "1", state: 99, history: [1, 2, 99] };
+    expect(codec.roundTrip(unknownValues)).toEqual(unknownValues);
   });
 
-  it("converts imported same-package message fields", async () => {
-    const { entry } = await registryEntry(
-      generateProtoFeature("imported_messages", {
-        primary: "imported_messages.proto",
-        protoFiles: ["imported_common.proto", "imported_messages.proto"],
-      }),
+  it("round-trips imported same-package message fields", async () => {
+    const codec = await methodCodec(
+      generateProtoFeature("imported_messages", importedMessages),
       "ImportedMessageFeatureGrpcRegistry",
-      "features.v1.ImportedMessageFeature/Echo",
+      "Echo",
+      "GetImportedUserResponse",
     );
 
     const value = { user: { id: "1", name: "Ada" }, state: 1 };
-    expect(entry.fromGrpcRequest(value)).toEqual(value);
-    expect(entry.toGrpcRequest(value)).toEqual(value);
+    expect(codec.roundTrip(value)).toEqual(value);
   });
 
-  it("converts 64-bit scalar fields as bigint by default", async () => {
-    const { entry, generated } = await registryEntry(
+  it("round-trips 64-bit scalar fields as bigint", async () => {
+    const codec = await methodCodec(
       generateProtoFeature("int64_bigint"),
       "Int64BigintFeatureGrpcRegistry",
-      "features.v1.Int64BigintFeature/Echo",
+      "Echo",
+      "Int64Scalars",
     );
-    const grpcValue = {
-      id: 1n,
-      count: 2n,
-      delta: -3n,
-      hash: 4n,
-      value: -5n,
-    };
-    const encodedValue = {
-      id: "1",
-      count: "2",
-      delta: "-3",
-      hash: "4",
-      value: "-5",
-    };
+    const value = { id: 1n, count: 2n, delta: -3n, hash: 4n, value: -5n };
 
-    expect(entry.fromGrpcRequest(grpcValue)).toEqual(encodedValue);
-    expect(entry.toGrpcRequest(encodedValue)).toEqual(grpcValue);
-    expect(() =>
-      Schema.decodeUnknownSync(generated.Int64ScalarsSchema)({
-        ...grpcValue,
-        count: -1n,
-      }),
-    ).toThrow();
+    expect(codec.encode(value)).toMatchObject(value);
+    expect(codec.roundTrip(value)).toEqual(value);
+    expect(() => codec.encode({ ...value, count: -1n })).toThrow();
+    expect(() => codec.decode({ ...value, count: -1n })).toThrow();
   });
 
-  it("converts Timestamp and Duration fields", async () => {
+  it("round-trips well-known fields and method types", async () => {
     const feature = generateProtoFeature("well_known_types");
-    const { entry } = await registryEntry(
+    const codec = await methodCodec(
       feature,
       "WellKnownTypeFeatureGrpcRegistry",
-      "features.v1.WellKnownTypeFeature/Echo",
+      "Echo",
+      "WellKnownValues",
     );
 
-    const decoded = entry.fromGrpcRequest({
+    // Wrappers in a singular field arrive unwrapped from protobuf-es.
+    const value = {
+      createdAt: new Date(1500),
+      timeout: Duration.millis(2250),
+      enabled: true,
+    };
+    expect(codec.encode(value)).toMatchObject({
       createdAt: { seconds: 1n, nanos: 500_000_000 },
       timeout: { seconds: 2n, nanos: 250_000_000 },
-      enabled: { value: true },
-    });
-
-    expect(decoded).toEqual({
-      createdAt: "1970-01-01T00:00:01.500Z",
-      timeout: { _tag: "Millis", value: 2250 },
       enabled: true,
     });
+    const decoded = codec.roundTrip(value) as typeof value;
+    expect(decoded.createdAt).toEqual(new Date(1500));
+    expect(Duration.toMillis(decoded.timeout)).toBe(2250);
+    expect(decoded.enabled).toBe(true);
+    expect(codec.decode(codec.message())).toEqual({});
+    // Timestamps truncate to milliseconds; Durations keep every nanosecond.
     expect(
-      (
-        entry.fromGrpcRequest({
-          createdAt: { seconds: 0n, nanos: 1_999_999 },
-        }) as { readonly createdAt?: unknown }
-      ).createdAt,
-    ).toBe("1970-01-01T00:00:00.001Z");
-    expect(entry.fromGrpcRequest({})).toEqual({
-      createdAt: undefined,
-      timeout: undefined,
-      enabled: undefined,
-    });
-    expect(
-      entry.toGrpcRequest({
-        createdAt: "1970-01-01T00:00:00.000Z",
-        timeout: { _tag: "Millis", value: 0 },
-        enabled: true,
-      }),
-    ).toEqual({
-      createdAt: { seconds: 0n, nanos: 0 },
-      timeout: { seconds: 0n, nanos: 0 },
-      enabled: true,
-    });
-    expect(
-      entry.toGrpcRequest({
-        createdAt: "1970-01-01T00:00:00.000Z",
-        timeout: { _tag: "Nanos", value: "1" },
-        enabled: false,
-      }),
-    ).toEqual({
-      createdAt: { seconds: 0n, nanos: 0 },
-      timeout: { seconds: 0n, nanos: 1 },
-      enabled: false,
-    });
+      codec.decode(
+        codec.message({
+          createdAt: { nanos: 1_999_999 },
+          timeout: { nanos: 1 },
+        }),
+      ),
+    ).toEqual({ createdAt: new Date(1), timeout: Duration.nanos(1n) });
 
-    const { entry: timestampEntry } = await registryEntry(
+    const timestamp = await methodCodec(
       feature,
       "WellKnownTypeFeatureGrpcRegistry",
-      "features.v1.WellKnownTypeFeature/EchoTimestamp",
+      "EchoTimestamp",
+      TimestampSchema,
     );
-    expect(
-      timestampEntry.fromGrpcRequest({ seconds: 1n, nanos: 500_000_000 }),
-    ).toBe("1970-01-01T00:00:01.500Z");
-    expect(timestampEntry.toGrpcRequest("1970-01-01T00:00:00.000Z")).toEqual({
-      seconds: 0n,
-      nanos: 0,
-    });
+    expect(timestamp.roundTrip(new Date(1500))).toEqual(new Date(1500));
 
-    const { entry: durationEntry } = await registryEntry(
+    const duration = await methodCodec(
       feature,
       "WellKnownTypeFeatureGrpcRegistry",
-      "features.v1.WellKnownTypeFeature/EchoDuration",
+      "EchoDuration",
+      DurationSchema,
     );
-    expect(
-      durationEntry.fromGrpcRequest({ seconds: 2n, nanos: 250_000_000 }),
-    ).toEqual({ _tag: "Millis", value: 2250 });
-    expect(durationEntry.toGrpcRequest({ _tag: "Nanos", value: "1" })).toEqual({
+    expect(duration.encode(Duration.nanos(1n))).toMatchObject({
       seconds: 0n,
       nanos: 1,
     });
+    expect(duration.roundTrip(Duration.nanos(1n))).toEqual(Duration.nanos(1n));
 
-    const { entry: boolValueEntry } = await registryEntry(
+    // As a method type a wrapper stays its `{ value }` message.
+    const boolValue = await methodCodec(
       feature,
       "WellKnownTypeFeatureGrpcRegistry",
-      "features.v1.WellKnownTypeFeature/EchoBoolValue",
+      "EchoBoolValue",
+      BoolValueSchema,
     );
-    expect(boolValueEntry.fromGrpcRequest({ value: true })).toBe(true);
-    expect(boolValueEntry.fromGrpcRequest({})).toBe(false);
-    expect(boolValueEntry.toGrpcRequest(false)).toEqual({ value: false });
+    expect(boolValue.encode(false)).toMatchObject({ value: false });
+    expect(boolValue.decode(boolValue.message())).toBe(false);
+    expect(boolValue.roundTrip(true)).toBe(true);
+
+    // As a method type a Struct is the real message, decoded to JSON.
+    const struct = await methodCodec(
+      feature,
+      "WellKnownTypeFeatureGrpcRegistry",
+      "EchoStruct",
+      StructSchema,
+    );
+    const json = { name: "Ada", tags: ["a", 1, null], nested: { ok: true } };
+    expect(struct.encode(json)).toMatchObject({
+      fields: { name: { kind: { case: "stringValue", value: "Ada" } } },
+    });
+    expect(struct.roundTrip(json)).toEqual(json);
+
+    const any = await methodCodec(
+      feature,
+      "WellKnownTypeFeatureGrpcRegistry",
+      "EchoAny",
+      AnySchema,
+    );
+    const packed = {
+      typeUrl: "type.googleapis.com/example.Payload",
+      value: new Uint8Array([3, 4]),
+    };
+    expect(any.roundTrip(packed)).toEqual(packed);
+
+    const empty = await methodCodec(
+      feature,
+      "WellKnownTypeFeatureGrpcRegistry",
+      "EchoEmpty",
+      EmptySchema,
+    );
+    expect(empty.decode(empty.message())).toStrictEqual({});
+    expect(empty.roundTrip({})).toStrictEqual({});
   });
 
-  it("converts comprehensive field shapes", async () => {
-    const { entry } = await registryEntry(
+  it("round-trips comprehensive field shapes", async () => {
+    const codec = await methodCodec(
       generateProtoFeature("field_shapes"),
       "FieldShapeFeatureGrpcRegistry",
-      "features.v1.FieldShapeFeature/Echo",
+      "Echo",
+      "FieldShapeValues",
     );
     const value = {
-      ratio: 1.5,
-      score: 2.5,
-      count: 3,
-      total: "4",
-      size: 5,
-      serial: "6",
-      label: "sample",
-      blob: "AQI=",
-      payload: {
-        typeUrl: "type.googleapis.com/example.Payload",
-        value: "AwQ=",
-      },
-      metadata: { enabled: true },
-      dynamicValue: { nested: false },
-      listValue: [1, "two"],
-      updateMask: "fooBar,baz",
-      choice: { case: "state", value: 1 },
-      labelsByNumber: { 1: "one" },
-      statesByNumber: { 2: 1 },
-      statesByName: { ready: 1 },
-      childrenByNumber: { 3: { id: "child" } },
-    };
-
-    const grpcValue = entry.toGrpcRequest(value);
-
-    expect(grpcValue).toMatchObject({
       ratio: 1.5,
       score: 2.5,
       count: 3,
@@ -695,88 +516,118 @@ describe("proto feature fixtures", () => {
         typeUrl: "type.googleapis.com/example.Payload",
         value: new Uint8Array([3, 4]),
       },
+      metadata: { enabled: true, nested: { list: [1, "two", null] } },
+      dynamicValue: { nested: false },
+      listValue: [1, "two"],
+      updateMask: "fooBar,baz",
       choice: { case: "state", value: 1 },
       labelsByNumber: { 1: "one" },
       statesByNumber: { 2: 1 },
       statesByName: { ready: 1 },
       childrenByNumber: { 3: { id: "child" } },
+      timestamps: [new Date(1000), new Date(2000)],
+      totals: [7n, 0n],
+      flagsByName: { on: true, off: false },
+      documents: [{ kind: "doc" }, {}],
+      nothing: {},
+    };
+
+    // The protobuf-es shape: wrappers unwrapped only in singular fields,
+    // Struct fields as JSON objects, everything else as its message.
+    expect(codec.encode(value)).toMatchObject({
+      ratio: 1.5,
+      total: 4n,
+      blob: new Uint8Array([1, 2]),
+      payload: { value: new Uint8Array([3, 4]) },
+      metadata: { enabled: true },
+      dynamicValue: {
+        kind: { case: "structValue", value: { fields: expect.anything() } },
+      },
+      listValue: { values: [expect.anything(), expect.anything()] },
+      updateMask: { paths: ["foo_bar", "baz"] },
+      timestamps: [{ seconds: 1n }, { seconds: 2n }],
+      totals: [{ value: 7n }, { value: 0n }],
+      flagsByName: { on: { value: true }, off: { value: false } },
+      documents: [{ kind: "doc" }, {}],
     });
-    expect(entry.fromGrpcRequest(grpcValue)).toEqual(value);
+    expect(codec.roundTrip(value)).toEqual(value);
+
+    const choice = (choice: unknown) =>
+      (codec.roundTrip({ ...value, choice }) as { readonly choice: unknown })
+        .choice;
+    expect(choice({ case: "timeout", value: Duration.seconds(1) })).toEqual({
+      case: "timeout",
+      value: Duration.nanos(1_000_000_000n),
+    });
+    expect(choice({ case: "createdAt", value: new Date(5) })).toEqual({
+      case: "createdAt",
+      value: new Date(5),
+    });
+    expect(choice({ case: "details", value: { a: [1] } })).toEqual({
+      case: "details",
+      value: { a: [1] },
+    });
+    // A wrapper oneof member stays its `{ value }` message in protobuf-es.
     expect(
-      (
-        entry.fromGrpcRequest({
-          choice: { case: "timeout", value: { seconds: 1n, nanos: 0 } },
-        }) as { readonly choice?: unknown }
-      ).choice,
-    ).toEqual({ case: "timeout", value: { _tag: "Millis", value: 1000 } });
-    expect(
-      (
-        entry.fromGrpcRequest({
-          choice: { case: "note", value: { value: "hello" } },
-        }) as { readonly choice?: unknown }
-      ).choice,
-    ).toEqual({ case: "note", value: "hello" });
-    expect(
-      (
-        entry.toGrpcRequest({
-          choice: { case: "note", value: "hello" },
-        }) as { readonly choice?: unknown }
-      ).choice,
-    ).toEqual({ case: "note", value: { value: "hello" } });
+      codec.encode({ ...value, choice: { case: "note", value: "hello" } }),
+    ).toMatchObject({ choice: { case: "note", value: { value: "hello" } } });
+    expect(choice({ case: "note", value: "hello" })).toEqual({
+      case: "note",
+      value: "hello",
+    });
   });
 
-  it("converts string-key map fields", async () => {
-    const { entry } = await registryEntry(
+  it("round-trips string-key map fields", async () => {
+    const codec = await methodCodec(
       generateProtoFeature("maps"),
       "MapFeatureGrpcRegistry",
-      "features.v1.MapFeature/Echo",
+      "Echo",
+      "MapValues",
     );
+
+    expect(codec.decode(codec.message())).toEqual({
+      labels: {},
+      counts: {},
+      users: {},
+    });
     const value = {
       labels: { env: "test" },
       counts: { seen: 1 },
       users: { one: { id: "1" } },
     };
-
-    expect(entry.fromGrpcRequest({})).toEqual({
-      labels: {},
-      counts: {},
-      users: {},
-    });
-    expect(entry.fromGrpcRequest(value)).toEqual(value);
-    expect(entry.toGrpcRequest(value)).toEqual(value);
+    expect(codec.roundTrip(value)).toEqual(value);
   });
 
-  it("converts oneof fields", async () => {
-    const { entry } = await registryEntry(
+  it("round-trips oneof fields", async () => {
+    const codec = await methodCodec(
       generateProtoFeature("oneofs"),
       "OneofFeatureGrpcRegistry",
-      "features.v1.OneofFeature/Echo",
+      "Echo",
+      "SearchRequest",
     );
 
-    // The unset oneof case encodes as `null` (the JSON codec's `Schema.Undefined`
-    // representation), so it decodes back to the `undefined` case.
-    expect(entry.fromGrpcRequest({})).toEqual({ query: { case: null } });
-    expect(
-      entry.fromGrpcRequest({ query: { case: "id", value: "1" } }),
-    ).toEqual({ query: { case: "id", value: "1" } });
-    expect(
-      entry.fromGrpcRequest({
-        query: { case: "email", value: "a@example.com" },
-      }),
-    ).toEqual({ query: { case: "email", value: "a@example.com" } });
-    expect(
-      entry.fromGrpcRequest({ query: { case: "user", value: { id: "1" } } }),
-    ).toEqual({ query: { case: "user", value: { id: "1" } } });
+    expect(codec.decode(codec.message())).toEqual({
+      query: { case: undefined },
+    });
+    for (const query of [
+      { case: undefined },
+      { case: "id", value: "1" },
+      { case: "email", value: "a@example.com" },
+      { case: "user", value: { id: "1" } },
+    ]) {
+      expect(codec.roundTrip({ query })).toEqual({ query });
+    }
     expect(() =>
-      entry.toGrpcRequest({ query: { case: "missing", value: "x" } }),
-    ).toThrow("Unknown oneof case query");
+      codec.encode({ query: { case: "missing", value: "x" } }),
+    ).toThrow();
   });
 
-  it("converts nested message and nested enum fields", async () => {
-    const { entry } = await registryEntry(
+  it("round-trips nested message and nested enum fields", async () => {
+    const codec = await methodCodec(
       generateProtoFeature("nested_messages"),
       "NestedMessageFeatureGrpcRegistry",
-      "features.v1.NestedMessageFeature/Echo",
+      "Echo",
+      "NestedOuter",
     );
 
     const inner = { id: "1", status: 1 };
@@ -786,23 +637,21 @@ describe("proto feature fixtures", () => {
       byId: { one: inner },
       choice: { case: "picked", value: inner },
     };
-    expect(entry.fromGrpcRequest(value)).toEqual(value);
-    expect(entry.toGrpcRequest(value)).toEqual(value);
-    expect(entry.fromGrpcRequest({})).toEqual({
+    expect(codec.roundTrip(value)).toEqual(value);
+    expect(codec.decode(codec.message())).toEqual({
       items: [],
       byId: {},
-      choice: { case: null },
+      choice: { case: undefined },
     });
   });
 
-  it("converts cross-package imported message and enum fields", async () => {
-    const { entry } = await registryEntry(
-      generateProtoFeature("cross_package", {
-        primary: "cross_package.proto",
-        protoFiles: ["cross_package_common.proto", "cross_package.proto"],
-      }),
+  it("round-trips cross-package imported message and enum fields", async () => {
+    const feature = generateProtoFeature("cross_package", crossPackage);
+    const codec = await methodCodec(
+      feature,
       "CrossPackageFeatureGrpcRegistry",
-      "features.v1.CrossPackageFeature/Echo",
+      "Echo",
+      "CrossPackageRequest",
     );
 
     const user = { id: "1", state: 1 };
@@ -814,79 +663,89 @@ describe("proto feature fixtures", () => {
       states: [1, 99],
       choice: { case: "picked", value: user },
     };
-    expect(entry.fromGrpcRequest(value)).toEqual(value);
-    expect(entry.toGrpcRequest(value)).toEqual(value);
-    expect(entry.fromGrpcRequest({})).toEqual({
+    expect(codec.roundTrip(value)).toEqual(value);
+    expect(codec.decode(codec.message())).toEqual({
       users: [],
       byId: {},
+      state: 0,
       states: [],
-      choice: { case: null },
+      choice: { case: undefined },
     });
-  });
 
-  it("converts cross-package imported method input and output", async () => {
-    const { entry } = await registryEntry(
-      generateProtoFeature("cross_package", {
-        primary: "cross_package.proto",
-        protoFiles: ["cross_package_common.proto", "cross_package.proto"],
-      }),
-      "CrossPackageFeatureGrpcRegistry",
-      "features.v1.CrossPackageFeature/GetUser",
+    const { CommonUserSchema } = await import(
+      pathToFileURL(`${feature.outputDir}/cross_package_common_pb.ts`).href
     );
-
-    const user = { id: "1", state: 1 };
-    expect(entry.fromGrpcRequest(user)).toEqual(user);
-    expect(entry.toGrpcRequest(user)).toEqual(user);
+    const getUser = await methodCodec(
+      feature,
+      "CrossPackageFeatureGrpcRegistry",
+      "GetUser",
+      CommonUserSchema,
+    );
+    expect(getUser.roundTrip(user)).toEqual(user);
   });
 
-  // Not a regression guard — pre-fix the duplicate declarations break the
-  // import before a converter runs. It pins the routing itself: a method type
-  // named after a well-known must still convert as the message it is.
-  it("keeps messages named after a well-known on their own converters", async () => {
+  // A method type named after a well-known must still convert as the message
+  // it is: the wrapper codec would have made this `{ value: … }`, the Empty
+  // codec dropped its field — neither shape a typecheck can rule out.
+  it("keeps messages named after a well-known on their own schemas", async () => {
     const feature = generateProtoFeature("bytes_collision");
-    const entryFor = async (method: string) =>
-      (
-        await registryEntry(
-          feature,
-          "BytesCollisionFeatureGrpcRegistry",
-          `features.v1.BytesCollisionFeature/${method}`,
-        )
-      ).entry;
+    const codecFor = (method: string, message: string) =>
+      methodCodec(
+        feature,
+        "BytesCollisionFeatureGrpcRegistry",
+        method,
+        message,
+      );
 
-    // The wrapper boxing converter would have made this `{ value: true }`, the
-    // Empty converter `{}` — neither shape a typecheck can rule out.
-    expect(
-      (await entryFor("EchoShadowedBoolValue")).toGrpcRequest({
-        enabled: true,
-      }),
-    ).toEqual({ enabled: true });
-    expect(
-      (await entryFor("EchoShadowedEmpty")).toGrpcRequest({ label: "b" }),
-    ).toEqual({ label: "b" });
+    const boolValue = await codecFor(
+      "EchoShadowedBoolValue",
+      "GrpcGoogleProtobufBoolValue",
+    );
+    expect(boolValue.encode({ enabled: true })).toMatchObject({
+      enabled: true,
+    });
+    expect(boolValue.roundTrip({ enabled: true })).toEqual({ enabled: true });
+
+    const empty = await codecFor(
+      "EchoShadowedEmpty",
+      "GrpcGoogleProtobufEmpty",
+    );
+    expect(empty.roundTrip({ label: "b" })).toEqual({ label: "b" });
 
     // The shadow's `at` field and the well-known it is named after are the
-    // same real Timestamp, converted the same way from either direction.
-    expect(
-      (await entryFor("EchoShadowedTimestamp")).fromGrpcRequest({
-        at: { seconds: 1n, nanos: 0 },
-      }),
-    ).toEqual({ at: "1970-01-01T00:00:01.000Z" });
-    expect(
-      (await entryFor("EchoTimestamp")).fromGrpcRequest({
-        seconds: 1n,
-        nanos: 0,
-      }),
-    ).toBe("1970-01-01T00:00:01.000Z");
+    // same real Timestamp, decoded the same way from either direction.
+    const shadowed = await codecFor(
+      "EchoShadowedTimestamp",
+      "GrpcGoogleProtobufTimestamp",
+    );
+    expect(shadowed.roundTrip({ at: new Date(1000) })).toEqual({
+      at: new Date(1000),
+    });
+    const timestamp = await methodCodec(
+      feature,
+      "BytesCollisionFeatureGrpcRegistry",
+      "EchoTimestamp",
+      TimestampSchema,
+    );
+    expect(timestamp.roundTrip(new Date(1000))).toEqual(new Date(1000));
+
+    const bytes = await codecFor("Echo", "Bytes");
+    const data = { data: new Uint8Array([1, 2]) };
+    expect(bytes.roundTrip(data)).toEqual(data);
+    const choice = await codecFor("EchoChoice", "Choice");
+    const pick = { pick: { case: "blob", value: data } };
+    expect(choice.roundTrip(pick)).toEqual(pick);
   });
 
-  it("converts optional scalar and enum fields", async () => {
-    const { entry, generated } = await registryEntry(
+  it("round-trips optional scalar and enum fields", async () => {
+    const codec = await methodCodec(
       generateProtoFeature("optional_scalars"),
       "OptionalScalarFeatureGrpcRegistry",
-      "features.v1.OptionalScalarFeature/Echo",
+      "Echo",
+      "OptionalScalars",
     );
 
-    const grpcValue = {
+    const value = {
       name: "a",
       enabled: true,
       blob: new Uint8Array([1, 2]),
@@ -894,26 +753,41 @@ describe("proto feature fixtures", () => {
       total: 2n,
       state: 1,
     };
-    const encodedValue = {
-      ...grpcValue,
-      blob: "AQI=",
-      total: "2",
+    expect(codec.roundTrip(value)).toEqual(value);
+    // Unset explicit-presence fields stay unset, distinct from zero values.
+    const zero = {
+      name: "",
+      enabled: false,
+      blob: new Uint8Array(),
+      score: 0,
+      total: 0n,
+      state: 0,
     };
-    const absent = {
-      name: undefined,
-      enabled: undefined,
-      blob: undefined,
-      score: undefined,
-      total: undefined,
-      state: undefined,
-    };
+    expect(codec.roundTrip(zero)).toEqual(zero);
+    expect(codec.decode(codec.message())).toEqual({});
+    expect(codec.roundTrip({})).toEqual({});
+  });
 
-    expect(entry.fromGrpcRequest(grpcValue)).toEqual(encodedValue);
-    expect(entry.toGrpcRequest(encodedValue)).toEqual(grpcValue);
-    expect(entry.fromGrpcRequest({})).toEqual(absent);
-    expect(entry.toGrpcRequest({})).toEqual(absent);
+  it("decodes field-less messages to a plain empty object", async () => {
+    const codec = await methodCodec(
+      generateProtoFeature("empty_messages"),
+      "EmptyMessageFeatureGrpcRegistry",
+      "GetStatus",
+      "GetStatusRequest",
+    );
+
+    // No protobuf-es `$typeName` leaks into the domain value.
+    expect(codec.decode(codec.message())).toStrictEqual({});
+    expect(codec.roundTrip({})).toStrictEqual({});
+
+    // Nor from a field-less message nested in a field.
     expect(
-      Schema.decodeUnknownSync(generated.OptionalScalarsSchema)({}),
-    ).toEqual({});
+      Schema.decodeUnknownSync(codec.generated.GetStatusResponseSchema)(
+        create(codec.pb.GetStatusResponseSchema, {
+          status: "ok",
+          request: {},
+        }),
+      ),
+    ).toStrictEqual({ status: "ok", request: {} });
   });
 });

@@ -9,7 +9,6 @@ exports[`proto feature fixtures > snapshots generated output 1`] = `
 /* eslint-disable */
 
 import { Context, Effect, Layer, Schema } from "effect";
-import { Buffer } from "node:buffer";
 import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { RepeatedScalarFeature } from "./repeated_scalars_pb.js";
 
@@ -24,43 +23,6 @@ export const RepeatedScalarsSchema = Schema.Struct({
 });
 export type RepeatedScalars = Schema.Schema.Type<typeof RepeatedScalarsSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-const fromGrpc$Bytes = (value: Uint8Array): string =>
-  Buffer.from(value).toString("base64");
-
-const toGrpc$Bytes = (value: unknown): Uint8Array =>
-  Uint8Array.from(Buffer.from(value as string, "base64"));
-
-export const fromRepeatedScalars = (message: unknown): unknown => compact({
-  tags: ((CodegenSupport.readField(message, "tags") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as string),
-  flags: ((CodegenSupport.readField(message, "flags") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as boolean),
-  blobs: ((CodegenSupport.readField(message, "blobs") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => fromGrpc$Bytes((value) as Uint8Array)),
-  scores: ((CodegenSupport.readField(message, "scores") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as number),
-  counts: ((CodegenSupport.readField(message, "counts") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as number),
-  ratios: ((CodegenSupport.readField(message, "ratios") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as number),
-  weights: ((CodegenSupport.readField(message, "weights") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as number),
-});
-
-export const toRepeatedScalars = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    tags: ((CodegenSupport.readField(message, "tags") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as string),
-    flags: ((CodegenSupport.readField(message, "flags") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as boolean),
-    blobs: ((CodegenSupport.readField(message, "blobs") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => toGrpc$Bytes(value)),
-    scores: ((CodegenSupport.readField(message, "scores") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as number),
-    counts: ((CodegenSupport.readField(message, "counts") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as number),
-    ratios: ((CodegenSupport.readField(message, "ratios") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as number),
-    weights: ((CodegenSupport.readField(message, "weights") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as number),
-  });
-};
-
 export const RepeatedScalarFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "features.v1.RepeatedScalarFeature/Echo",
@@ -71,10 +33,6 @@ export const RepeatedScalarFeatureGrpcRegistry = new Map<string, GrpcMethodRegis
       localName: "echo",
       payloadSchema: RepeatedScalarsSchema,
       successSchema: RepeatedScalarsSchema,
-      toGrpcRequest: toRepeatedScalars,
-      fromGrpcRequest: fromRepeatedScalars,
-      toGrpcResponse: toRepeatedScalars,
-      fromGrpcResponse: fromRepeatedScalars,
     },
   ],
 ]);
@@ -145,49 +103,6 @@ export const AddressSchema = Schema.Struct({
 });
 export type Address = Schema.Schema.Type<typeof AddressSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromUserList = (message: unknown): unknown => compact({
-  users: ((CodegenSupport.readField(message, "users") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => fromUser(value)),
-});
-
-export const toUserList = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    users: ((CodegenSupport.readField(message, "users") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => toUser(value)),
-  });
-};
-
-export const fromUser = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-  addresses: ((CodegenSupport.readField(message, "addresses") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => fromAddress(value)),
-});
-
-export const toUser = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-    addresses: ((CodegenSupport.readField(message, "addresses") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => toAddress(value)),
-  });
-};
-
-export const fromAddress = (message: unknown): unknown => compact({
-  city: (CodegenSupport.readField(message, "city")) as string,
-});
-
-export const toAddress = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    city: (CodegenSupport.readField(message, "city")) as string,
-  });
-};
-
 export const RepeatedMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "features.v1.RepeatedMessageFeature/Echo",
@@ -198,10 +113,6 @@ export const RepeatedMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegi
       localName: "echo",
       payloadSchema: UserListSchema,
       successSchema: UserListSchema,
-      toGrpcRequest: toUserList,
-      fromGrpcRequest: fromUserList,
-      toGrpcResponse: toUserList,
-      fromGrpcResponse: fromUserList,
     },
   ],
 ]);
@@ -266,29 +177,6 @@ export const EnumUserSchema = Schema.Struct({
 });
 export type EnumUser = Schema.Schema.Type<typeof EnumUserSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromEnumUser = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-  state: CodegenSupport.readField(message, "state") as UserState,
-  history: ((CodegenSupport.readField(message, "history") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => value as UserState),
-});
-
-export const toEnumUser = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-    state: CodegenSupport.readField(message, "state") as number,
-    history: ((CodegenSupport.readField(message, "history") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => value as number),
-  });
-};
-
 export const EnumFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "features.v1.EnumFeature/Echo",
@@ -299,10 +187,6 @@ export const EnumFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMe
       localName: "echo",
       payloadSchema: EnumUserSchema,
       successSchema: EnumUserSchema,
-      toGrpcRequest: toEnumUser,
-      fromGrpcRequest: fromEnumUser,
-      toGrpcResponse: toEnumUser,
-      fromGrpcResponse: fromEnumUser,
     },
   ],
 ]);
@@ -354,7 +238,6 @@ exports[`proto feature fixtures > snapshots generated output 4`] = `
 /* eslint-disable */
 
 import { Schema } from "effect";
-import { CodegenSupport } from "@effect-grpc/effect-grpc";
 
 export const ImportedStateSchema = Schema.Number;
 export type ImportedState = number;
@@ -365,27 +248,6 @@ export const ImportedUserSchema = Schema.Struct({
 });
 export type ImportedUser = Schema.Schema.Type<typeof ImportedUserSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromImportedUser = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-  name: (CodegenSupport.readField(message, "name")) as string,
-});
-
-export const toImportedUser = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-    name: (CodegenSupport.readField(message, "name")) as string,
-  });
-};
-
 ",
   ],
   [
@@ -395,8 +257,7 @@ export const toImportedUser = (value: unknown): Record<string, unknown> => {
 /* eslint-disable */
 
 import { Context, Effect, Layer, Schema } from "effect";
-import type { ImportedState } from "./imported_common_effect_grpc.js";
-import { fromImportedUser, ImportedStateSchema, ImportedUserSchema, toImportedUser } from "./imported_common_effect_grpc.js";
+import { ImportedStateSchema, ImportedUserSchema } from "./imported_common_effect_grpc.js";
 import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { ImportedMessageFeature } from "./imported_messages_pb.js";
 
@@ -405,27 +266,6 @@ export const GetImportedUserResponseSchema = Schema.Struct({
   state: ImportedStateSchema,
 });
 export type GetImportedUserResponse = Schema.Schema.Type<typeof GetImportedUserResponseSchema>;
-
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromGetImportedUserResponse = (message: unknown): unknown => compact({
-  user: CodegenSupport.readField(message, "user") == null ? undefined : fromImportedUser(CodegenSupport.readField(message, "user")),
-  state: CodegenSupport.readField(message, "state") as ImportedState,
-});
-
-export const toGetImportedUserResponse = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    user: CodegenSupport.readField(message, "user") == null ? undefined : toImportedUser(CodegenSupport.readField(message, "user")),
-    state: CodegenSupport.readField(message, "state") as number,
-  });
-};
 
 export const ImportedMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
@@ -437,10 +277,6 @@ export const ImportedMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegi
       localName: "echo",
       payloadSchema: GetImportedUserResponseSchema,
       successSchema: GetImportedUserResponseSchema,
-      toGrpcRequest: toGetImportedUserResponse,
-      fromGrpcRequest: fromGetImportedUserResponse,
-      toGrpcResponse: toGetImportedUserResponse,
-      fromGrpcResponse: fromGetImportedUserResponse,
     },
   ],
 ]);
@@ -504,33 +340,6 @@ export const Int64ScalarsSchema = Schema.Struct({
 });
 export type Int64Scalars = Schema.Schema.Type<typeof Int64ScalarsSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromInt64Scalars = (message: unknown): unknown => compact({
-  id: String(CodegenSupport.readField(message, "id")),
-  count: String(CodegenSupport.readField(message, "count")),
-  delta: String(CodegenSupport.readField(message, "delta")),
-  hash: String(CodegenSupport.readField(message, "hash")),
-  value: String(CodegenSupport.readField(message, "value")),
-});
-
-export const toInt64Scalars = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: BigInt((CodegenSupport.readField(message, "id")) as string),
-    count: BigInt((CodegenSupport.readField(message, "count")) as string),
-    delta: BigInt((CodegenSupport.readField(message, "delta")) as string),
-    hash: BigInt((CodegenSupport.readField(message, "hash")) as string),
-    value: BigInt((CodegenSupport.readField(message, "value")) as string),
-  });
-};
-
 export const Int64BigintFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "features.v1.Int64BigintFeature/Echo",
@@ -541,10 +350,6 @@ export const Int64BigintFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry
       localName: "echo",
       payloadSchema: Int64ScalarsSchema,
       successSchema: Int64ScalarsSchema,
-      toGrpcRequest: toInt64Scalars,
-      fromGrpcRequest: fromInt64Scalars,
-      toGrpcResponse: toInt64Scalars,
-      fromGrpcResponse: fromInt64Scalars,
     },
   ],
 ]);
@@ -595,96 +400,34 @@ exports[`proto feature fixtures > snapshots generated output 6`] = `
 // @generated from file well_known_types.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
+import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcSchema, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { Context, Effect, Layer, Schema } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { WellKnownTypeFeature } from "./well_known_types_pb.js";
 
-export const Grpc$GoogleProtobufTimestampSchema = Schema.Date;
+export const Grpc$GoogleProtobufEmptySchema = GrpcSchema.Empty;
+export type Grpc$GoogleProtobufEmpty = Schema.Schema.Type<typeof Grpc$GoogleProtobufEmptySchema>;
+
+export const Grpc$GoogleProtobufTimestampSchema = GrpcSchema.Timestamp;
 export type Grpc$GoogleProtobufTimestamp = Schema.Schema.Type<typeof Grpc$GoogleProtobufTimestampSchema>;
 
-export const Grpc$GoogleProtobufDurationSchema = Schema.Duration;
+export const Grpc$GoogleProtobufDurationSchema = GrpcSchema.Duration;
 export type Grpc$GoogleProtobufDuration = Schema.Schema.Type<typeof Grpc$GoogleProtobufDurationSchema>;
 
-export const Grpc$GoogleProtobufBoolValueSchema = Schema.Boolean;
+export const Grpc$GoogleProtobufBoolValueSchema = GrpcSchema.BoolValue;
 export type Grpc$GoogleProtobufBoolValue = Schema.Schema.Type<typeof Grpc$GoogleProtobufBoolValueSchema>;
 
+export const Grpc$GoogleProtobufAnySchema = GrpcSchema.Any;
+export type Grpc$GoogleProtobufAny = Schema.Schema.Type<typeof Grpc$GoogleProtobufAnySchema>;
+
+export const Grpc$GoogleProtobufStructSchema = GrpcSchema.Struct;
+export type Grpc$GoogleProtobufStruct = Schema.Schema.Type<typeof Grpc$GoogleProtobufStructSchema>;
+
 export const WellKnownValuesSchema = Schema.Struct({
-  createdAt: Schema.optional(Schema.Date),
-  timeout: Schema.optional(Schema.Duration),
+  createdAt: Schema.optional(GrpcSchema.Timestamp),
+  timeout: Schema.optional(GrpcSchema.Duration),
   enabled: Schema.optional(Schema.Boolean),
 });
 export type WellKnownValues = Schema.Schema.Type<typeof WellKnownValuesSchema>;
-
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromGrpc$GoogleProtobufTimestamp = (value: unknown): string => {
-  const message = value as { readonly seconds?: bigint | number; readonly nanos?: number };
-  const seconds = Number(message.seconds ?? 0);
-  const nanos = message.nanos ?? 0;
-  return new Date(seconds * 1000 + Math.trunc(nanos / 1_000_000)).toISOString();
-};
-
-export const toGrpc$GoogleProtobufTimestamp = (value: unknown) => {
-  const millis = new Date(value as string).getTime();
-  const seconds = Math.floor(millis / 1000);
-  return {
-    seconds: BigInt(seconds),
-    nanos: Math.trunc((millis - seconds * 1000) * 1_000_000),
-  };
-};
-
-export const fromGrpc$GoogleProtobufDuration = (value: unknown) => {
-  const message = value as { readonly seconds?: bigint | number; readonly nanos?: number };
-  const nanos = BigInt(message.seconds ?? 0) * 1_000_000_000n + BigInt(message.nanos ?? 0);
-  return nanos % 1_000_000n === 0n ? { _tag: "Millis", value: Number(nanos / 1_000_000n) } : { _tag: "Nanos", value: String(nanos) };
-};
-
-export const toGrpc$GoogleProtobufDuration = (value: unknown) => {
-  const duration = value as { readonly _tag?: string; readonly value?: unknown };
-  const nanos = duration._tag === "Millis"
-    ? BigInt(duration.value as number) * 1_000_000n
-    : duration._tag === "Nanos"
-      ? BigInt(duration.value as string)
-      : (() => { throw new Error(\`Unsupported Duration encoding: \${duration._tag}\`); })();
-  return {
-    seconds: nanos / 1_000_000_000n,
-    nanos: Number(nanos % 1_000_000_000n),
-  };
-};
-
-export const fromGrpc$GoogleProtobufBoolValue = (value: unknown) =>
-  (
-    typeof value === "boolean"
-      ? value
-      : ((value as { readonly value?: unknown }).value ?? false)
-  ) as boolean;
-
-export const toGrpc$GoogleProtobufBoolValue = (value: unknown) => (value) as boolean;
-
-const toGrpc$GoogleProtobufBoolValueMessage = (value: unknown) => ({
-  value: (value) as boolean,
-});
-
-export const fromWellKnownValues = (message: unknown): unknown => compact({
-  createdAt: CodegenSupport.readField(message, "createdAt") == null ? undefined : fromGrpc$GoogleProtobufTimestamp(CodegenSupport.readField(message, "createdAt")),
-  timeout: CodegenSupport.readField(message, "timeout") == null ? undefined : fromGrpc$GoogleProtobufDuration(CodegenSupport.readField(message, "timeout")),
-  enabled: CodegenSupport.readField(message, "enabled") == null ? undefined : fromGrpc$GoogleProtobufBoolValue(CodegenSupport.readField(message, "enabled")),
-});
-
-export const toWellKnownValues = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    createdAt: CodegenSupport.readField(message, "createdAt") == null ? undefined : toGrpc$GoogleProtobufTimestamp(CodegenSupport.readField(message, "createdAt")),
-    timeout: CodegenSupport.readField(message, "timeout") == null ? undefined : toGrpc$GoogleProtobufDuration(CodegenSupport.readField(message, "timeout")),
-    enabled: CodegenSupport.readField(message, "enabled") == null ? undefined : toGrpc$GoogleProtobufBoolValue(CodegenSupport.readField(message, "enabled")),
-  });
-};
 
 export const WellKnownTypeFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
@@ -696,10 +439,6 @@ export const WellKnownTypeFeatureGrpcRegistry = new Map<string, GrpcMethodRegist
       localName: "echo",
       payloadSchema: WellKnownValuesSchema,
       successSchema: WellKnownValuesSchema,
-      toGrpcRequest: toWellKnownValues,
-      fromGrpcRequest: fromWellKnownValues,
-      toGrpcResponse: toWellKnownValues,
-      fromGrpcResponse: fromWellKnownValues,
     },
   ],
   [
@@ -711,10 +450,6 @@ export const WellKnownTypeFeatureGrpcRegistry = new Map<string, GrpcMethodRegist
       localName: "echoTimestamp",
       payloadSchema: Grpc$GoogleProtobufTimestampSchema,
       successSchema: Grpc$GoogleProtobufTimestampSchema,
-      toGrpcRequest: toGrpc$GoogleProtobufTimestamp,
-      fromGrpcRequest: fromGrpc$GoogleProtobufTimestamp,
-      toGrpcResponse: toGrpc$GoogleProtobufTimestamp,
-      fromGrpcResponse: fromGrpc$GoogleProtobufTimestamp,
     },
   ],
   [
@@ -726,10 +461,6 @@ export const WellKnownTypeFeatureGrpcRegistry = new Map<string, GrpcMethodRegist
       localName: "echoDuration",
       payloadSchema: Grpc$GoogleProtobufDurationSchema,
       successSchema: Grpc$GoogleProtobufDurationSchema,
-      toGrpcRequest: toGrpc$GoogleProtobufDuration,
-      fromGrpcRequest: fromGrpc$GoogleProtobufDuration,
-      toGrpcResponse: toGrpc$GoogleProtobufDuration,
-      fromGrpcResponse: fromGrpc$GoogleProtobufDuration,
     },
   ],
   [
@@ -741,10 +472,39 @@ export const WellKnownTypeFeatureGrpcRegistry = new Map<string, GrpcMethodRegist
       localName: "echoBoolValue",
       payloadSchema: Grpc$GoogleProtobufBoolValueSchema,
       successSchema: Grpc$GoogleProtobufBoolValueSchema,
-      toGrpcRequest: toGrpc$GoogleProtobufBoolValueMessage,
-      fromGrpcRequest: fromGrpc$GoogleProtobufBoolValue,
-      toGrpcResponse: toGrpc$GoogleProtobufBoolValueMessage,
-      fromGrpcResponse: fromGrpc$GoogleProtobufBoolValue,
+    },
+  ],
+  [
+    "features.v1.WellKnownTypeFeature/EchoStruct",
+    {
+      kind: "unary",
+      tag: "features.v1.WellKnownTypeFeature/EchoStruct",
+      service: WellKnownTypeFeature,
+      localName: "echoStruct",
+      payloadSchema: Grpc$GoogleProtobufStructSchema,
+      successSchema: Grpc$GoogleProtobufStructSchema,
+    },
+  ],
+  [
+    "features.v1.WellKnownTypeFeature/EchoAny",
+    {
+      kind: "unary",
+      tag: "features.v1.WellKnownTypeFeature/EchoAny",
+      service: WellKnownTypeFeature,
+      localName: "echoAny",
+      payloadSchema: Grpc$GoogleProtobufAnySchema,
+      successSchema: Grpc$GoogleProtobufAnySchema,
+    },
+  ],
+  [
+    "features.v1.WellKnownTypeFeature/EchoEmpty",
+    {
+      kind: "unary",
+      tag: "features.v1.WellKnownTypeFeature/EchoEmpty",
+      service: WellKnownTypeFeature,
+      localName: "echoEmpty",
+      payloadSchema: Grpc$GoogleProtobufEmptySchema,
+      successSchema: Grpc$GoogleProtobufEmptySchema,
     },
   ],
 ]);
@@ -756,6 +516,9 @@ export interface WellKnownTypeFeatureClientService {
   readonly echoTimestamp: (request: Grpc$GoogleProtobufTimestamp, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufTimestamp, WellKnownTypeFeatureClientError>;
   readonly echoDuration: (request: Grpc$GoogleProtobufDuration, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufDuration, WellKnownTypeFeatureClientError>;
   readonly echoBoolValue: (request: Grpc$GoogleProtobufBoolValue, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufBoolValue, WellKnownTypeFeatureClientError>;
+  readonly echoStruct: (request: Grpc$GoogleProtobufStruct, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufStruct, WellKnownTypeFeatureClientError>;
+  readonly echoAny: (request: Grpc$GoogleProtobufAny, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufAny, WellKnownTypeFeatureClientError>;
+  readonly echoEmpty: (request: Grpc$GoogleProtobufEmpty, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufEmpty, WellKnownTypeFeatureClientError>;
 }
 
 const makeWellKnownTypeFeatureClient = Effect.gen(function* () {
@@ -765,6 +528,9 @@ const makeWellKnownTypeFeatureClient = Effect.gen(function* () {
     echoTimestamp: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoTimestamp", request, options)) as WellKnownTypeFeatureClientService["echoTimestamp"],
     echoDuration: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoDuration", request, options)) as WellKnownTypeFeatureClientService["echoDuration"],
     echoBoolValue: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoBoolValue", request, options)) as WellKnownTypeFeatureClientService["echoBoolValue"],
+    echoStruct: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoStruct", request, options)) as WellKnownTypeFeatureClientService["echoStruct"],
+    echoAny: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoAny", request, options)) as WellKnownTypeFeatureClientService["echoAny"],
+    echoEmpty: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoEmpty", request, options)) as WellKnownTypeFeatureClientService["echoEmpty"],
   } satisfies WellKnownTypeFeatureClientService;
 });
 
@@ -779,6 +545,9 @@ export interface WellKnownTypeFeatureImplementation<R = never> {
   readonly echoTimestamp: (request: Grpc$GoogleProtobufTimestamp, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufTimestamp, GrpcStatusError.GrpcStatusError, R>;
   readonly echoDuration: (request: Grpc$GoogleProtobufDuration, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufDuration, GrpcStatusError.GrpcStatusError, R>;
   readonly echoBoolValue: (request: Grpc$GoogleProtobufBoolValue, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufBoolValue, GrpcStatusError.GrpcStatusError, R>;
+  readonly echoStruct: (request: Grpc$GoogleProtobufStruct, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufStruct, GrpcStatusError.GrpcStatusError, R>;
+  readonly echoAny: (request: Grpc$GoogleProtobufAny, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufAny, GrpcStatusError.GrpcStatusError, R>;
+  readonly echoEmpty: (request: Grpc$GoogleProtobufEmpty, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufEmpty, GrpcStatusError.GrpcStatusError, R>;
 }
 
 export const WellKnownTypeFeatureHandlers = <R>(
@@ -801,6 +570,18 @@ export const WellKnownTypeFeatureHandlers = <R>(
       kind: "unary",
       handler: (request, context) => implementation.echoBoolValue(request as Grpc$GoogleProtobufBoolValue, context),
     },
+    "features.v1.WellKnownTypeFeature/EchoStruct": {
+      kind: "unary",
+      handler: (request, context) => implementation.echoStruct(request as Grpc$GoogleProtobufStruct, context),
+    },
+    "features.v1.WellKnownTypeFeature/EchoAny": {
+      kind: "unary",
+      handler: (request, context) => implementation.echoAny(request as Grpc$GoogleProtobufAny, context),
+    },
+    "features.v1.WellKnownTypeFeature/EchoEmpty": {
+      kind: "unary",
+      handler: (request, context) => implementation.echoEmpty(request as Grpc$GoogleProtobufEmpty, context),
+    },
   });
 
 ",
@@ -817,10 +598,7 @@ exports[`proto feature fixtures > snapshots generated output 7`] = `
 /* eslint-disable */
 
 import { Context, Effect, Layer, Schema } from "effect";
-import { Buffer } from "node:buffer";
-import { fromJson, toJson } from "@bufbuild/protobuf";
-import { FieldMaskSchema, ListValueSchema, StructSchema, ValueSchema } from "@bufbuild/protobuf/wkt";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcSchema, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { FieldShapeFeature } from "./field_shapes_pb.js";
 
 export const FieldShapeValues_StateSchema = Schema.Number;
@@ -835,16 +613,21 @@ export const FieldShapeValuesSchema = Schema.Struct({
   serial: Schema.optional(Schema.BigInt.check(Schema.isGreaterThanOrEqualToBigInt(0n))),
   label: Schema.optional(Schema.String),
   blob: Schema.optional(Schema.Uint8Array),
-  payload: Schema.optional(Schema.Struct({ typeUrl: Schema.String, value: Schema.String })),
-  metadata: Schema.optional(Schema.Unknown),
-  dynamicValue: Schema.optional(Schema.Unknown),
-  listValue: Schema.optional(Schema.Unknown),
-  updateMask: Schema.optional(Schema.String),
-  choice: Schema.Union([Schema.Struct({ case: Schema.Literal("timeout"), value: Schema.Duration }), Schema.Struct({ case: Schema.Literal("createdAt"), value: Schema.Date }), Schema.Struct({ case: Schema.Literal("note"), value: Schema.String }), Schema.Struct({ case: Schema.Literal("state"), value: FieldShapeValues_StateSchema }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
+  payload: Schema.optional(GrpcSchema.Any),
+  metadata: Schema.optional(GrpcSchema.JsonObject),
+  dynamicValue: Schema.optional(GrpcSchema.Value),
+  listValue: Schema.optional(GrpcSchema.ListValue),
+  updateMask: Schema.optional(GrpcSchema.FieldMask),
+  choice: Schema.Union([Schema.Struct({ case: Schema.Literal("timeout"), value: GrpcSchema.Duration }), Schema.Struct({ case: Schema.Literal("createdAt"), value: GrpcSchema.Timestamp }), Schema.Struct({ case: Schema.Literal("note"), value: GrpcSchema.StringValue }), Schema.Struct({ case: Schema.Literal("state"), value: FieldShapeValues_StateSchema }), Schema.Struct({ case: Schema.Literal("details"), value: GrpcSchema.JsonObject }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
   labelsByNumber: Schema.Record(Schema.Number, Schema.String),
   statesByNumber: Schema.Record(Schema.Number, FieldShapeValues_StateSchema),
   statesByName: Schema.Record(Schema.String, FieldShapeValues_StateSchema),
   childrenByNumber: Schema.Record(Schema.Number, Schema.suspend((): typeof FieldShapeChildSchema => FieldShapeChildSchema)),
+  timestamps: Schema.Array(GrpcSchema.Timestamp),
+  totals: Schema.Array(GrpcSchema.Int64Value),
+  flagsByName: Schema.Record(Schema.String, GrpcSchema.BoolValue),
+  documents: Schema.Array(GrpcSchema.JsonObject),
+  nothing: Schema.optional(GrpcSchema.Empty),
 });
 export type FieldShapeValues = Schema.Schema.Type<typeof FieldShapeValuesSchema>;
 
@@ -852,264 +635,6 @@ export const FieldShapeChildSchema = Schema.Struct({
   id: Schema.String,
 });
 export type FieldShapeChild = Schema.Schema.Type<typeof FieldShapeChildSchema>;
-
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-const fromGrpc$Bytes = (value: Uint8Array): string =>
-  Buffer.from(value).toString("base64");
-
-const toGrpc$Bytes = (value: unknown): Uint8Array =>
-  Uint8Array.from(Buffer.from(value as string, "base64"));
-
-const fromGrpc$GoogleProtobufTimestamp = (value: unknown): string => {
-  const message = value as { readonly seconds?: bigint | number; readonly nanos?: number };
-  const seconds = Number(message.seconds ?? 0);
-  const nanos = message.nanos ?? 0;
-  return new Date(seconds * 1000 + Math.trunc(nanos / 1_000_000)).toISOString();
-};
-
-const toGrpc$GoogleProtobufTimestamp = (value: unknown) => {
-  const millis = new Date(value as string).getTime();
-  const seconds = Math.floor(millis / 1000);
-  return {
-    seconds: BigInt(seconds),
-    nanos: Math.trunc((millis - seconds * 1000) * 1_000_000),
-  };
-};
-
-const fromGrpc$GoogleProtobufDuration = (value: unknown) => {
-  const message = value as { readonly seconds?: bigint | number; readonly nanos?: number };
-  const nanos = BigInt(message.seconds ?? 0) * 1_000_000_000n + BigInt(message.nanos ?? 0);
-  return nanos % 1_000_000n === 0n ? { _tag: "Millis", value: Number(nanos / 1_000_000n) } : { _tag: "Nanos", value: String(nanos) };
-};
-
-const toGrpc$GoogleProtobufDuration = (value: unknown) => {
-  const duration = value as { readonly _tag?: string; readonly value?: unknown };
-  const nanos = duration._tag === "Millis"
-    ? BigInt(duration.value as number) * 1_000_000n
-    : duration._tag === "Nanos"
-      ? BigInt(duration.value as string)
-      : (() => { throw new Error(\`Unsupported Duration encoding: \${duration._tag}\`); })();
-  return {
-    seconds: nanos / 1_000_000_000n,
-    nanos: Number(nanos % 1_000_000_000n),
-  };
-};
-
-const fromGrpc$GoogleProtobufDoubleValue = (value: unknown) =>
-  (
-    typeof value === "number"
-      ? value
-      : ((value as { readonly value?: unknown }).value ?? 0)
-  ) as number;
-
-const toGrpc$GoogleProtobufDoubleValue = (value: unknown) => (value) as number;
-
-const fromGrpc$GoogleProtobufFloatValue = (value: unknown) =>
-  (
-    typeof value === "number"
-      ? value
-      : ((value as { readonly value?: unknown }).value ?? 0)
-  ) as number;
-
-const toGrpc$GoogleProtobufFloatValue = (value: unknown) => (value) as number;
-
-const fromGrpc$GoogleProtobufInt32Value = (value: unknown) =>
-  (
-    typeof value === "number"
-      ? value
-      : ((value as { readonly value?: unknown }).value ?? 0)
-  ) as number;
-
-const toGrpc$GoogleProtobufInt32Value = (value: unknown) => (value) as number;
-
-const fromGrpc$GoogleProtobufUInt32Value = (value: unknown) =>
-  (
-    typeof value === "number"
-      ? value
-      : ((value as { readonly value?: unknown }).value ?? 0)
-  ) as number;
-
-const toGrpc$GoogleProtobufUInt32Value = (value: unknown) => (value) as number;
-
-const fromGrpc$GoogleProtobufInt64Value = (value: unknown) =>
-  String(
-    typeof value === "bigint"
-      ? value
-      : ((value as { readonly value?: unknown }).value ?? 0n)
-  );
-
-const toGrpc$GoogleProtobufInt64Value = (value: unknown) => BigInt((value) as string);
-
-const fromGrpc$GoogleProtobufUInt64Value = (value: unknown) =>
-  String(
-    typeof value === "bigint"
-      ? value
-      : ((value as { readonly value?: unknown }).value ?? 0n)
-  );
-
-const toGrpc$GoogleProtobufUInt64Value = (value: unknown) => BigInt((value) as string);
-
-const fromGrpc$GoogleProtobufStringValue = (value: unknown) =>
-  (
-    typeof value === "string"
-      ? value
-      : ((value as { readonly value?: unknown }).value ?? "")
-  ) as string;
-
-const toGrpc$GoogleProtobufStringValue = (value: unknown) => (value) as string;
-
-const toGrpc$GoogleProtobufStringValueMessage = (value: unknown) => ({
-  value: (value) as string,
-});
-
-const fromGrpc$GoogleProtobufBytesValue = (value: unknown) =>
-  fromGrpc$Bytes((
-    value instanceof Uint8Array
-      ? value
-      : ((value as { readonly value?: unknown }).value ?? new Uint8Array())
-  ) as Uint8Array);
-
-const toGrpc$GoogleProtobufBytesValue = (value: unknown) => toGrpc$Bytes(value);
-
-const fromGrpc$GoogleProtobufAny = (value: unknown) => {
-  const message = value as { readonly typeUrl?: string; readonly value?: Uint8Array };
-  return {
-    typeUrl: message.typeUrl ?? "",
-    value: fromGrpc$Bytes(message.value ?? new Uint8Array()),
-  };
-};
-
-const toGrpc$GoogleProtobufAny = (value: unknown) => {
-  const message = value as { readonly typeUrl?: string; readonly value?: string };
-  return {
-    typeUrl: message.typeUrl ?? "",
-    value: toGrpc$Bytes(message.value ?? ""),
-  };
-};
-
-const fromGrpc$GoogleProtobufStruct = (value: unknown) =>
-  toJson(StructSchema, value as never);
-
-const toGrpc$GoogleProtobufStruct = (value: unknown) =>
-  fromJson(StructSchema, value as never);
-
-const fromGrpc$GoogleProtobufValue = (value: unknown) =>
-  toJson(ValueSchema, value as never);
-
-const toGrpc$GoogleProtobufValue = (value: unknown) =>
-  fromJson(ValueSchema, value as never);
-
-const fromGrpc$GoogleProtobufListValue = (value: unknown) =>
-  toJson(ListValueSchema, value as never);
-
-const toGrpc$GoogleProtobufListValue = (value: unknown) =>
-  fromJson(ListValueSchema, value as never);
-
-const fromGrpc$GoogleProtobufFieldMask = (value: unknown) =>
-  toJson(FieldMaskSchema, value as never);
-
-const toGrpc$GoogleProtobufFieldMask = (value: unknown) =>
-  fromJson(FieldMaskSchema, value as never);
-
-const fromGrpc$FieldShapeValues_choiceOneof = (value: unknown): unknown => {
-  const oneof = (value ?? { case: undefined }) as { readonly case?: string; readonly value?: unknown };
-  switch (oneof.case ?? undefined) {
-    case "timeout":
-      return { case: "timeout", value: fromGrpc$GoogleProtobufDuration(oneof.value) };
-    case "createdAt":
-      return { case: "createdAt", value: fromGrpc$GoogleProtobufTimestamp(oneof.value) };
-    case "note":
-      return { case: "note", value: fromGrpc$GoogleProtobufStringValue(oneof.value) };
-    case "state":
-      return { case: "state", value: oneof.value as FieldShapeValues_State };
-    case undefined:
-      return { case: null };
-    default:
-      throw new Error(\`Unknown oneof case choice: \${oneof.case}\`);
-  }
-};
-
-const toGrpc$FieldShapeValues_choiceOneof = (value: unknown): unknown => {
-  const oneof = value ?? { case: undefined };
-  const message = oneof as { readonly case?: string; readonly value?: unknown };
-  switch (message.case ?? undefined) {
-    case "timeout":
-      return { case: "timeout", value: toGrpc$GoogleProtobufDuration(message.value) };
-    case "createdAt":
-      return { case: "createdAt", value: toGrpc$GoogleProtobufTimestamp(message.value) };
-    case "note":
-      return { case: "note", value: toGrpc$GoogleProtobufStringValueMessage(message.value) };
-    case "state":
-      return { case: "state", value: message.value as number };
-    case undefined:
-      return { case: undefined };
-    default:
-      throw new Error(\`Unknown oneof case choice: \${message.case}\`);
-  }
-};
-
-export const fromFieldShapeValues = (message: unknown): unknown => compact({
-  ratio: CodegenSupport.readField(message, "ratio") == null ? undefined : fromGrpc$GoogleProtobufDoubleValue(CodegenSupport.readField(message, "ratio")),
-  score: CodegenSupport.readField(message, "score") == null ? undefined : fromGrpc$GoogleProtobufFloatValue(CodegenSupport.readField(message, "score")),
-  count: CodegenSupport.readField(message, "count") == null ? undefined : fromGrpc$GoogleProtobufInt32Value(CodegenSupport.readField(message, "count")),
-  total: CodegenSupport.readField(message, "total") == null ? undefined : fromGrpc$GoogleProtobufInt64Value(CodegenSupport.readField(message, "total")),
-  size: CodegenSupport.readField(message, "size") == null ? undefined : fromGrpc$GoogleProtobufUInt32Value(CodegenSupport.readField(message, "size")),
-  serial: CodegenSupport.readField(message, "serial") == null ? undefined : fromGrpc$GoogleProtobufUInt64Value(CodegenSupport.readField(message, "serial")),
-  label: CodegenSupport.readField(message, "label") == null ? undefined : fromGrpc$GoogleProtobufStringValue(CodegenSupport.readField(message, "label")),
-  blob: CodegenSupport.readField(message, "blob") == null ? undefined : fromGrpc$GoogleProtobufBytesValue(CodegenSupport.readField(message, "blob")),
-  payload: CodegenSupport.readField(message, "payload") == null ? undefined : fromGrpc$GoogleProtobufAny(CodegenSupport.readField(message, "payload")),
-  metadata: CodegenSupport.readField(message, "metadata") == null ? undefined : fromGrpc$GoogleProtobufStruct(CodegenSupport.readField(message, "metadata")),
-  dynamicValue: CodegenSupport.readField(message, "dynamicValue") == null ? undefined : fromGrpc$GoogleProtobufValue(CodegenSupport.readField(message, "dynamicValue")),
-  listValue: CodegenSupport.readField(message, "listValue") == null ? undefined : fromGrpc$GoogleProtobufListValue(CodegenSupport.readField(message, "listValue")),
-  updateMask: CodegenSupport.readField(message, "updateMask") == null ? undefined : fromGrpc$GoogleProtobufFieldMask(CodegenSupport.readField(message, "updateMask")),
-  choice: fromGrpc$FieldShapeValues_choiceOneof(CodegenSupport.readField(message, "choice")),
-  labelsByNumber: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "labelsByNumber") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [Number(key), (value) as string])),
-  statesByNumber: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "statesByNumber") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [Number(key), value as FieldShapeValues_State])),
-  statesByName: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "statesByName") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, value as FieldShapeValues_State])),
-  childrenByNumber: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "childrenByNumber") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [Number(key), fromFieldShapeChild(value)])),
-});
-
-export const toFieldShapeValues = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    ratio: CodegenSupport.readField(message, "ratio") == null ? undefined : toGrpc$GoogleProtobufDoubleValue(CodegenSupport.readField(message, "ratio")),
-    score: CodegenSupport.readField(message, "score") == null ? undefined : toGrpc$GoogleProtobufFloatValue(CodegenSupport.readField(message, "score")),
-    count: CodegenSupport.readField(message, "count") == null ? undefined : toGrpc$GoogleProtobufInt32Value(CodegenSupport.readField(message, "count")),
-    total: CodegenSupport.readField(message, "total") == null ? undefined : toGrpc$GoogleProtobufInt64Value(CodegenSupport.readField(message, "total")),
-    size: CodegenSupport.readField(message, "size") == null ? undefined : toGrpc$GoogleProtobufUInt32Value(CodegenSupport.readField(message, "size")),
-    serial: CodegenSupport.readField(message, "serial") == null ? undefined : toGrpc$GoogleProtobufUInt64Value(CodegenSupport.readField(message, "serial")),
-    label: CodegenSupport.readField(message, "label") == null ? undefined : toGrpc$GoogleProtobufStringValue(CodegenSupport.readField(message, "label")),
-    blob: CodegenSupport.readField(message, "blob") == null ? undefined : toGrpc$GoogleProtobufBytesValue(CodegenSupport.readField(message, "blob")),
-    payload: CodegenSupport.readField(message, "payload") == null ? undefined : toGrpc$GoogleProtobufAny(CodegenSupport.readField(message, "payload")),
-    metadata: CodegenSupport.readField(message, "metadata") == null ? undefined : toGrpc$GoogleProtobufStruct(CodegenSupport.readField(message, "metadata")),
-    dynamicValue: CodegenSupport.readField(message, "dynamicValue") == null ? undefined : toGrpc$GoogleProtobufValue(CodegenSupport.readField(message, "dynamicValue")),
-    listValue: CodegenSupport.readField(message, "listValue") == null ? undefined : toGrpc$GoogleProtobufListValue(CodegenSupport.readField(message, "listValue")),
-    updateMask: CodegenSupport.readField(message, "updateMask") == null ? undefined : toGrpc$GoogleProtobufFieldMask(CodegenSupport.readField(message, "updateMask")),
-    choice: toGrpc$FieldShapeValues_choiceOneof(CodegenSupport.readField(message, "choice")),
-    labelsByNumber: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "labelsByNumber") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [Number(key), (value) as string])),
-    statesByNumber: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "statesByNumber") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [Number(key), value as number])),
-    statesByName: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "statesByName") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, value as number])),
-    childrenByNumber: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "childrenByNumber") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [Number(key), toFieldShapeChild(value)])),
-  });
-};
-
-export const fromFieldShapeChild = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-});
-
-export const toFieldShapeChild = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-  });
-};
 
 export const FieldShapeFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
@@ -1121,10 +646,6 @@ export const FieldShapeFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.
       localName: "echo",
       payloadSchema: FieldShapeValuesSchema,
       successSchema: FieldShapeValuesSchema,
-      toGrpcRequest: toFieldShapeValues,
-      fromGrpcRequest: fromFieldShapeValues,
-      toGrpcResponse: toFieldShapeValues,
-      fromGrpcResponse: fromFieldShapeValues,
     },
   ],
 ]);
@@ -1191,40 +712,6 @@ export const MapUserSchema = Schema.Struct({
 });
 export type MapUser = Schema.Schema.Type<typeof MapUserSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromMapValues = (message: unknown): unknown => compact({
-  labels: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "labels") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, (value) as string])),
-  counts: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "counts") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, (value) as number])),
-  users: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "users") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, fromMapUser(value)])),
-});
-
-export const toMapValues = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    labels: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "labels") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, (value) as string])),
-    counts: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "counts") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, (value) as number])),
-    users: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "users") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, toMapUser(value)])),
-  });
-};
-
-export const fromMapUser = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-});
-
-export const toMapUser = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-  });
-};
-
 export const MapFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "features.v1.MapFeature/Echo",
@@ -1235,10 +722,6 @@ export const MapFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMet
       localName: "echo",
       payloadSchema: MapValuesSchema,
       successSchema: MapValuesSchema,
-      toGrpcRequest: toMapValues,
-      fromGrpcRequest: fromMapValues,
-      toGrpcResponse: toMapValues,
-      fromGrpcResponse: fromMapValues,
     },
   ],
 ]);
@@ -1303,69 +786,6 @@ export const OneofUserSchema = Schema.Struct({
 });
 export type OneofUser = Schema.Schema.Type<typeof OneofUserSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-const fromGrpc$SearchRequest_queryOneof = (value: unknown): unknown => {
-  const oneof = (value ?? { case: undefined }) as { readonly case?: string; readonly value?: unknown };
-  switch (oneof.case ?? undefined) {
-    case "id":
-      return { case: "id", value: (oneof.value) as string };
-    case "email":
-      return { case: "email", value: (oneof.value) as string };
-    case "user":
-      return { case: "user", value: fromOneofUser(oneof.value) };
-    case undefined:
-      return { case: null };
-    default:
-      throw new Error(\`Unknown oneof case query: \${oneof.case}\`);
-  }
-};
-
-const toGrpc$SearchRequest_queryOneof = (value: unknown): unknown => {
-  const oneof = value ?? { case: undefined };
-  const message = oneof as { readonly case?: string; readonly value?: unknown };
-  switch (message.case ?? undefined) {
-    case "id":
-      return { case: "id", value: (message.value) as string };
-    case "email":
-      return { case: "email", value: (message.value) as string };
-    case "user":
-      return { case: "user", value: toOneofUser(message.value) };
-    case undefined:
-      return { case: undefined };
-    default:
-      throw new Error(\`Unknown oneof case query: \${message.case}\`);
-  }
-};
-
-export const fromSearchRequest = (message: unknown): unknown => compact({
-  query: fromGrpc$SearchRequest_queryOneof(CodegenSupport.readField(message, "query")),
-});
-
-export const toSearchRequest = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    query: toGrpc$SearchRequest_queryOneof(CodegenSupport.readField(message, "query")),
-  });
-};
-
-export const fromOneofUser = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-});
-
-export const toOneofUser = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-  });
-};
-
 export const OneofFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "features.v1.OneofFeature/Echo",
@@ -1376,10 +796,6 @@ export const OneofFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcM
       localName: "echo",
       payloadSchema: SearchRequestSchema,
       successSchema: SearchRequestSchema,
-      toGrpcRequest: toSearchRequest,
-      fromGrpcRequest: fromSearchRequest,
-      toGrpcResponse: toSearchRequest,
-      fromGrpcResponse: fromSearchRequest,
     },
   ],
 ]);
@@ -1451,69 +867,6 @@ export const NestedOuter_InnerSchema = Schema.Struct({
 });
 export type NestedOuter_Inner = Schema.Schema.Type<typeof NestedOuter_InnerSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-const fromGrpc$NestedOuter_choiceOneof = (value: unknown): unknown => {
-  const oneof = (value ?? { case: undefined }) as { readonly case?: string; readonly value?: unknown };
-  switch (oneof.case ?? undefined) {
-    case "picked":
-      return { case: "picked", value: fromNestedOuter_Inner(oneof.value) };
-    case undefined:
-      return { case: null };
-    default:
-      throw new Error(\`Unknown oneof case choice: \${oneof.case}\`);
-  }
-};
-
-const toGrpc$NestedOuter_choiceOneof = (value: unknown): unknown => {
-  const oneof = value ?? { case: undefined };
-  const message = oneof as { readonly case?: string; readonly value?: unknown };
-  switch (message.case ?? undefined) {
-    case "picked":
-      return { case: "picked", value: toNestedOuter_Inner(message.value) };
-    case undefined:
-      return { case: undefined };
-    default:
-      throw new Error(\`Unknown oneof case choice: \${message.case}\`);
-  }
-};
-
-export const fromNestedOuter = (message: unknown): unknown => compact({
-  inner: CodegenSupport.readField(message, "inner") == null ? undefined : fromNestedOuter_Inner(CodegenSupport.readField(message, "inner")),
-  items: ((CodegenSupport.readField(message, "items") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => fromNestedOuter_Inner(value)),
-  byId: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "byId") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, fromNestedOuter_Inner(value)])),
-  choice: fromGrpc$NestedOuter_choiceOneof(CodegenSupport.readField(message, "choice")),
-});
-
-export const toNestedOuter = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    inner: CodegenSupport.readField(message, "inner") == null ? undefined : toNestedOuter_Inner(CodegenSupport.readField(message, "inner")),
-    items: ((CodegenSupport.readField(message, "items") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => toNestedOuter_Inner(value)),
-    byId: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "byId") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, toNestedOuter_Inner(value)])),
-    choice: toGrpc$NestedOuter_choiceOneof(CodegenSupport.readField(message, "choice")),
-  });
-};
-
-export const fromNestedOuter_Inner = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-  status: CodegenSupport.readField(message, "status") as NestedOuter_Inner_Status,
-});
-
-export const toNestedOuter_Inner = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-    status: CodegenSupport.readField(message, "status") as number,
-  });
-};
-
 export const NestedMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "features.v1.NestedMessageFeature/Echo",
@@ -1524,10 +877,6 @@ export const NestedMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegist
       localName: "echo",
       payloadSchema: NestedOuterSchema,
       successSchema: NestedOuterSchema,
-      toGrpcRequest: toNestedOuter,
-      fromGrpcRequest: fromNestedOuter,
-      toGrpcResponse: toNestedOuter,
-      fromGrpcResponse: fromNestedOuter,
     },
   ],
 ]);
@@ -1579,7 +928,6 @@ exports[`proto feature fixtures > snapshots generated output 11`] = `
 /* eslint-disable */
 
 import { Schema } from "effect";
-import { CodegenSupport } from "@effect-grpc/effect-grpc";
 
 export const CommonStateSchema = Schema.Number;
 export type CommonState = number;
@@ -1590,27 +938,6 @@ export const CommonUserSchema = Schema.Struct({
 });
 export type CommonUser = Schema.Schema.Type<typeof CommonUserSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromCommonUser = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-  state: CodegenSupport.readField(message, "state") as CommonState,
-});
-
-export const toCommonUser = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-    state: CodegenSupport.readField(message, "state") as number,
-  });
-};
-
 ",
   ],
   [
@@ -1620,8 +947,8 @@ export const toCommonUser = (value: unknown): Record<string, unknown> => {
 /* eslint-disable */
 
 import { Context, Effect, Layer, Schema } from "effect";
-import type { CommonState, CommonUser } from "./cross_package_common_effect_grpc.js";
-import { CommonStateSchema, CommonUserSchema, fromCommonUser, toCommonUser } from "./cross_package_common_effect_grpc.js";
+import type { CommonUser } from "./cross_package_common_effect_grpc.js";
+import { CommonStateSchema, CommonUserSchema } from "./cross_package_common_effect_grpc.js";
 import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { CrossPackageFeature } from "./cross_package_pb.js";
 
@@ -1635,60 +962,6 @@ export const CrossPackageRequestSchema = Schema.Struct({
 });
 export type CrossPackageRequest = Schema.Schema.Type<typeof CrossPackageRequestSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-const fromGrpc$CrossPackageRequest_choiceOneof = (value: unknown): unknown => {
-  const oneof = (value ?? { case: undefined }) as { readonly case?: string; readonly value?: unknown };
-  switch (oneof.case ?? undefined) {
-    case "picked":
-      return { case: "picked", value: fromCommonUser(oneof.value) };
-    case undefined:
-      return { case: null };
-    default:
-      throw new Error(\`Unknown oneof case choice: \${oneof.case}\`);
-  }
-};
-
-const toGrpc$CrossPackageRequest_choiceOneof = (value: unknown): unknown => {
-  const oneof = value ?? { case: undefined };
-  const message = oneof as { readonly case?: string; readonly value?: unknown };
-  switch (message.case ?? undefined) {
-    case "picked":
-      return { case: "picked", value: toCommonUser(message.value) };
-    case undefined:
-      return { case: undefined };
-    default:
-      throw new Error(\`Unknown oneof case choice: \${message.case}\`);
-  }
-};
-
-export const fromCrossPackageRequest = (message: unknown): unknown => compact({
-  user: CodegenSupport.readField(message, "user") == null ? undefined : fromCommonUser(CodegenSupport.readField(message, "user")),
-  users: ((CodegenSupport.readField(message, "users") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => fromCommonUser(value)),
-  byId: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "byId") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, fromCommonUser(value)])),
-  state: CodegenSupport.readField(message, "state") as CommonState,
-  states: ((CodegenSupport.readField(message, "states") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => value as CommonState),
-  choice: fromGrpc$CrossPackageRequest_choiceOneof(CodegenSupport.readField(message, "choice")),
-});
-
-export const toCrossPackageRequest = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    user: CodegenSupport.readField(message, "user") == null ? undefined : toCommonUser(CodegenSupport.readField(message, "user")),
-    users: ((CodegenSupport.readField(message, "users") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => toCommonUser(value)),
-    byId: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "byId") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, toCommonUser(value)])),
-    state: CodegenSupport.readField(message, "state") as number,
-    states: ((CodegenSupport.readField(message, "states") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => value as number),
-    choice: toGrpc$CrossPackageRequest_choiceOneof(CodegenSupport.readField(message, "choice")),
-  });
-};
-
 export const CrossPackageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "features.v1.CrossPackageFeature/Echo",
@@ -1699,10 +972,6 @@ export const CrossPackageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistr
       localName: "echo",
       payloadSchema: CrossPackageRequestSchema,
       successSchema: CrossPackageRequestSchema,
-      toGrpcRequest: toCrossPackageRequest,
-      fromGrpcRequest: fromCrossPackageRequest,
-      toGrpcResponse: toCrossPackageRequest,
-      fromGrpcResponse: fromCrossPackageRequest,
     },
   ],
   [
@@ -1714,10 +983,6 @@ export const CrossPackageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistr
       localName: "getUser",
       payloadSchema: CommonUserSchema,
       successSchema: CommonUserSchema,
-      toGrpcRequest: toCommonUser,
-      fromGrpcRequest: fromCommonUser,
-      toGrpcResponse: toCommonUser,
-      fromGrpcResponse: fromCommonUser,
     },
   ],
 ]);
@@ -1776,7 +1041,6 @@ exports[`proto feature fixtures > snapshots generated output 12`] = `
 /* eslint-disable */
 
 import { Context, Effect, Layer, Schema } from "effect";
-import { Buffer } from "node:buffer";
 import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { OptionalScalarFeature } from "./optional_scalars_pb.js";
 
@@ -1793,41 +1057,6 @@ export const OptionalScalarsSchema = Schema.Struct({
 });
 export type OptionalScalars = Schema.Schema.Type<typeof OptionalScalarsSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-const fromGrpc$Bytes = (value: Uint8Array): string =>
-  Buffer.from(value).toString("base64");
-
-const toGrpc$Bytes = (value: unknown): Uint8Array =>
-  Uint8Array.from(Buffer.from(value as string, "base64"));
-
-export const fromOptionalScalars = (message: unknown): unknown => compact({
-  name: CodegenSupport.readField(message, "name") == null ? undefined : (CodegenSupport.readField(message, "name")) as string,
-  enabled: CodegenSupport.readField(message, "enabled") == null ? undefined : (CodegenSupport.readField(message, "enabled")) as boolean,
-  blob: CodegenSupport.readField(message, "blob") == null ? undefined : fromGrpc$Bytes((CodegenSupport.readField(message, "blob")) as Uint8Array),
-  score: CodegenSupport.readField(message, "score") == null ? undefined : (CodegenSupport.readField(message, "score")) as number,
-  total: CodegenSupport.readField(message, "total") == null ? undefined : String(CodegenSupport.readField(message, "total")),
-  state: CodegenSupport.readField(message, "state") as OptionalState | undefined,
-});
-
-export const toOptionalScalars = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    name: CodegenSupport.readField(message, "name") == null ? undefined : (CodegenSupport.readField(message, "name")) as string,
-    enabled: CodegenSupport.readField(message, "enabled") == null ? undefined : (CodegenSupport.readField(message, "enabled")) as boolean,
-    blob: CodegenSupport.readField(message, "blob") == null ? undefined : toGrpc$Bytes(CodegenSupport.readField(message, "blob")),
-    score: CodegenSupport.readField(message, "score") == null ? undefined : (CodegenSupport.readField(message, "score")) as number,
-    total: CodegenSupport.readField(message, "total") == null ? undefined : BigInt((CodegenSupport.readField(message, "total")) as string),
-    state: CodegenSupport.readField(message, "state") as number | undefined,
-  });
-};
-
 export const OptionalScalarFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "features.v1.OptionalScalarFeature/Echo",
@@ -1838,10 +1067,6 @@ export const OptionalScalarFeatureGrpcRegistry = new Map<string, GrpcMethodRegis
       localName: "echo",
       payloadSchema: OptionalScalarsSchema,
       successSchema: OptionalScalarsSchema,
-      toGrpcRequest: toOptionalScalars,
-      fromGrpcRequest: fromOptionalScalars,
-      toGrpcResponse: toOptionalScalars,
-      fromGrpcResponse: fromOptionalScalars,
     },
   ],
 ]);
@@ -1892,41 +1117,18 @@ exports[`proto feature fixtures > snapshots generated output 13`] = `
 // @generated from file empty_messages.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
+import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcSchema, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { Context, Effect, Layer, Schema } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { EmptyMessageFeature } from "./empty_messages_pb.js";
 
-export const GetStatusRequestSchema = Schema.Struct({
-});
+export const GetStatusRequestSchema = GrpcSchema.Empty;
 export type GetStatusRequest = Schema.Schema.Type<typeof GetStatusRequestSchema>;
 
 export const GetStatusResponseSchema = Schema.Struct({
   status: Schema.String,
+  request: Schema.optional(Schema.suspend((): typeof GetStatusRequestSchema => GetStatusRequestSchema)),
 });
 export type GetStatusResponse = Schema.Schema.Type<typeof GetStatusResponseSchema>;
-
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromGetStatusRequest = (_message: unknown): unknown => ({});
-
-export const toGetStatusRequest = (_value: unknown): Record<string, unknown> => ({});
-
-export const fromGetStatusResponse = (message: unknown): unknown => compact({
-  status: (CodegenSupport.readField(message, "status")) as string,
-});
-
-export const toGetStatusResponse = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    status: (CodegenSupport.readField(message, "status")) as string,
-  });
-};
 
 export const EmptyMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
@@ -1938,10 +1140,6 @@ export const EmptyMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistr
       localName: "getStatus",
       payloadSchema: GetStatusRequestSchema,
       successSchema: GetStatusResponseSchema,
-      toGrpcRequest: toGetStatusRequest,
-      fromGrpcRequest: fromGetStatusRequest,
-      toGrpcResponse: toGetStatusResponse,
-      fromGrpcResponse: fromGetStatusResponse,
     },
   ],
 ]);
@@ -1992,12 +1190,11 @@ exports[`proto feature fixtures > snapshots generated output 14`] = `
 // @generated from file bytes_collision.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
+import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcSchema, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { Context, Effect, Layer, Schema } from "effect";
-import { Buffer } from "node:buffer";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { BytesCollisionFeature } from "./bytes_collision_pb.js";
 
-export const Grpc$GoogleProtobufTimestampSchema = Schema.Date;
+export const Grpc$GoogleProtobufTimestampSchema = GrpcSchema.Timestamp;
 export type Grpc$GoogleProtobufTimestamp = Schema.Schema.Type<typeof Grpc$GoogleProtobufTimestampSchema>;
 
 export const BytesSchema = Schema.Struct({
@@ -2021,7 +1218,7 @@ export const ShadowSchema = Schema.Struct({
 export type Shadow = Schema.Schema.Type<typeof ShadowSchema>;
 
 export const GrpcGoogleProtobufTimestampSchema = Schema.Struct({
-  at: Schema.optional(Schema.Date),
+  at: Schema.optional(GrpcSchema.Timestamp),
 });
 export type GrpcGoogleProtobufTimestamp = Schema.Schema.Type<typeof GrpcGoogleProtobufTimestampSchema>;
 
@@ -2035,142 +1232,6 @@ export const GrpcGoogleProtobufEmptySchema = Schema.Struct({
 });
 export type GrpcGoogleProtobufEmpty = Schema.Schema.Type<typeof GrpcGoogleProtobufEmptySchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-const fromGrpc$Bytes = (value: Uint8Array): string =>
-  Buffer.from(value).toString("base64");
-
-const toGrpc$Bytes = (value: unknown): Uint8Array =>
-  Uint8Array.from(Buffer.from(value as string, "base64"));
-
-export const fromGrpc$GoogleProtobufTimestamp = (value: unknown): string => {
-  const message = value as { readonly seconds?: bigint | number; readonly nanos?: number };
-  const seconds = Number(message.seconds ?? 0);
-  const nanos = message.nanos ?? 0;
-  return new Date(seconds * 1000 + Math.trunc(nanos / 1_000_000)).toISOString();
-};
-
-export const toGrpc$GoogleProtobufTimestamp = (value: unknown) => {
-  const millis = new Date(value as string).getTime();
-  const seconds = Math.floor(millis / 1000);
-  return {
-    seconds: BigInt(seconds),
-    nanos: Math.trunc((millis - seconds * 1000) * 1_000_000),
-  };
-};
-
-export const fromBytes = (message: unknown): unknown => compact({
-  data: fromGrpc$Bytes((CodegenSupport.readField(message, "data")) as Uint8Array),
-});
-
-export const toBytes = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    data: toGrpc$Bytes(CodegenSupport.readField(message, "data")),
-  });
-};
-
-const fromGrpc$Choice_pickOneof = (value: unknown): unknown => {
-  const oneof = (value ?? { case: undefined }) as { readonly case?: string; readonly value?: unknown };
-  switch (oneof.case ?? undefined) {
-    case "id":
-      return { case: "id", value: (oneof.value) as string };
-    case "blob":
-      return { case: "blob", value: fromBytes(oneof.value) };
-    case undefined:
-      return { case: null };
-    default:
-      throw new Error(\`Unknown oneof case pick: \${oneof.case}\`);
-  }
-};
-
-const toGrpc$Choice_pickOneof = (value: unknown): unknown => {
-  const oneof = value ?? { case: undefined };
-  const message = oneof as { readonly case?: string; readonly value?: unknown };
-  switch (message.case ?? undefined) {
-    case "id":
-      return { case: "id", value: (message.value) as string };
-    case "blob":
-      return { case: "blob", value: toBytes(message.value) };
-    case undefined:
-      return { case: undefined };
-    default:
-      throw new Error(\`Unknown oneof case pick: \${message.case}\`);
-  }
-};
-
-export const fromChoice = (message: unknown): unknown => compact({
-  pick: fromGrpc$Choice_pickOneof(CodegenSupport.readField(message, "pick")),
-});
-
-export const toChoice = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    pick: toGrpc$Choice_pickOneof(CodegenSupport.readField(message, "pick")),
-  });
-};
-
-export const fromChoice_pickOneof = (message: unknown): unknown => compact({
-  label: (CodegenSupport.readField(message, "label")) as string,
-});
-
-export const toChoice_pickOneof = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    label: (CodegenSupport.readField(message, "label")) as string,
-  });
-};
-
-export const fromShadow = (message: unknown): unknown => compact({
-  shadowed: CodegenSupport.readField(message, "shadowed") == null ? undefined : fromGrpcGoogleProtobufTimestamp(CodegenSupport.readField(message, "shadowed")),
-});
-
-export const toShadow = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    shadowed: CodegenSupport.readField(message, "shadowed") == null ? undefined : toGrpcGoogleProtobufTimestamp(CodegenSupport.readField(message, "shadowed")),
-  });
-};
-
-export const fromGrpcGoogleProtobufTimestamp = (message: unknown): unknown => compact({
-  at: CodegenSupport.readField(message, "at") == null ? undefined : fromGrpc$GoogleProtobufTimestamp(CodegenSupport.readField(message, "at")),
-});
-
-export const toGrpcGoogleProtobufTimestamp = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    at: CodegenSupport.readField(message, "at") == null ? undefined : toGrpc$GoogleProtobufTimestamp(CodegenSupport.readField(message, "at")),
-  });
-};
-
-export const fromGrpcGoogleProtobufBoolValue = (message: unknown): unknown => compact({
-  enabled: (CodegenSupport.readField(message, "enabled")) as boolean,
-});
-
-export const toGrpcGoogleProtobufBoolValue = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    enabled: (CodegenSupport.readField(message, "enabled")) as boolean,
-  });
-};
-
-export const fromGrpcGoogleProtobufEmpty = (message: unknown): unknown => compact({
-  label: (CodegenSupport.readField(message, "label")) as string,
-});
-
-export const toGrpcGoogleProtobufEmpty = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    label: (CodegenSupport.readField(message, "label")) as string,
-  });
-};
-
 export const BytesCollisionFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "features.v1.BytesCollisionFeature/Echo",
@@ -2181,10 +1242,6 @@ export const BytesCollisionFeatureGrpcRegistry = new Map<string, GrpcMethodRegis
       localName: "echo",
       payloadSchema: BytesSchema,
       successSchema: BytesSchema,
-      toGrpcRequest: toBytes,
-      fromGrpcRequest: fromBytes,
-      toGrpcResponse: toBytes,
-      fromGrpcResponse: fromBytes,
     },
   ],
   [
@@ -2196,10 +1253,6 @@ export const BytesCollisionFeatureGrpcRegistry = new Map<string, GrpcMethodRegis
       localName: "echoChoice",
       payloadSchema: ChoiceSchema,
       successSchema: ChoiceSchema,
-      toGrpcRequest: toChoice,
-      fromGrpcRequest: fromChoice,
-      toGrpcResponse: toChoice,
-      fromGrpcResponse: fromChoice,
     },
   ],
   [
@@ -2211,10 +1264,6 @@ export const BytesCollisionFeatureGrpcRegistry = new Map<string, GrpcMethodRegis
       localName: "echoShadow",
       payloadSchema: ShadowSchema,
       successSchema: ShadowSchema,
-      toGrpcRequest: toShadow,
-      fromGrpcRequest: fromShadow,
-      toGrpcResponse: toShadow,
-      fromGrpcResponse: fromShadow,
     },
   ],
   [
@@ -2226,10 +1275,6 @@ export const BytesCollisionFeatureGrpcRegistry = new Map<string, GrpcMethodRegis
       localName: "echoShadowedTimestamp",
       payloadSchema: GrpcGoogleProtobufTimestampSchema,
       successSchema: GrpcGoogleProtobufTimestampSchema,
-      toGrpcRequest: toGrpcGoogleProtobufTimestamp,
-      fromGrpcRequest: fromGrpcGoogleProtobufTimestamp,
-      toGrpcResponse: toGrpcGoogleProtobufTimestamp,
-      fromGrpcResponse: fromGrpcGoogleProtobufTimestamp,
     },
   ],
   [
@@ -2241,10 +1286,6 @@ export const BytesCollisionFeatureGrpcRegistry = new Map<string, GrpcMethodRegis
       localName: "echoShadowedBoolValue",
       payloadSchema: GrpcGoogleProtobufBoolValueSchema,
       successSchema: GrpcGoogleProtobufBoolValueSchema,
-      toGrpcRequest: toGrpcGoogleProtobufBoolValue,
-      fromGrpcRequest: fromGrpcGoogleProtobufBoolValue,
-      toGrpcResponse: toGrpcGoogleProtobufBoolValue,
-      fromGrpcResponse: fromGrpcGoogleProtobufBoolValue,
     },
   ],
   [
@@ -2256,10 +1297,6 @@ export const BytesCollisionFeatureGrpcRegistry = new Map<string, GrpcMethodRegis
       localName: "echoShadowedEmpty",
       payloadSchema: GrpcGoogleProtobufEmptySchema,
       successSchema: GrpcGoogleProtobufEmptySchema,
-      toGrpcRequest: toGrpcGoogleProtobufEmpty,
-      fromGrpcRequest: fromGrpcGoogleProtobufEmpty,
-      toGrpcResponse: toGrpcGoogleProtobufEmpty,
-      fromGrpcResponse: fromGrpcGoogleProtobufEmpty,
     },
   ],
   [
@@ -2271,10 +1308,6 @@ export const BytesCollisionFeatureGrpcRegistry = new Map<string, GrpcMethodRegis
       localName: "echoTimestamp",
       payloadSchema: Grpc$GoogleProtobufTimestampSchema,
       successSchema: Grpc$GoogleProtobufTimestampSchema,
-      toGrpcRequest: toGrpc$GoogleProtobufTimestamp,
-      fromGrpcRequest: fromGrpc$GoogleProtobufTimestamp,
-      toGrpcResponse: toGrpc$GoogleProtobufTimestamp,
-      fromGrpcResponse: fromGrpc$GoogleProtobufTimestamp,
     },
   ],
 ]);
@@ -2368,31 +1401,11 @@ exports[`proto feature fixtures > snapshots generated output 15`] = `
 /* eslint-disable */
 
 import { Schema } from "effect";
-import { CodegenSupport } from "@effect-grpc/effect-grpc";
 
 export const WidgetSchema = Schema.Struct({
   id: Schema.String,
 });
 export type Widget = Schema.Schema.Type<typeof WidgetSchema>;
-
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromWidget = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-});
-
-export const toWidget = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-  });
-};
 
 ",
   ],
@@ -2404,7 +1417,7 @@ export const toWidget = (value: unknown): Record<string, unknown> => {
 
 import { Context, Effect, Layer, Schema } from "effect";
 import type { Widget as Widget$1 } from "./same_name_common_effect_grpc.js";
-import { fromWidget as fromWidget$1, toWidget as toWidget$1, WidgetSchema as WidgetSchema$1 } from "./same_name_common_effect_grpc.js";
+import { WidgetSchema as WidgetSchema$1 } from "./same_name_common_effect_grpc.js";
 import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { SameNameFeature } from "./same_name_pb.js";
 
@@ -2413,27 +1426,6 @@ export const WidgetSchema = Schema.Struct({
   parent: Schema.optional(WidgetSchema$1),
 });
 export type Widget = Schema.Schema.Type<typeof WidgetSchema>;
-
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-export const fromWidget = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-  parent: CodegenSupport.readField(message, "parent") == null ? undefined : fromWidget$1(CodegenSupport.readField(message, "parent")),
-});
-
-export const toWidget = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-    parent: CodegenSupport.readField(message, "parent") == null ? undefined : toWidget$1(CodegenSupport.readField(message, "parent")),
-  });
-};
 
 export const SameNameFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
@@ -2445,10 +1437,6 @@ export const SameNameFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.Gr
       localName: "echo",
       payloadSchema: WidgetSchema,
       successSchema: WidgetSchema,
-      toGrpcRequest: toWidget,
-      fromGrpcRequest: fromWidget,
-      toGrpcResponse: toWidget,
-      fromGrpcResponse: fromWidget,
     },
   ],
   [
@@ -2460,10 +1448,6 @@ export const SameNameFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.Gr
       localName: "echoCommon",
       payloadSchema: WidgetSchema$1,
       successSchema: WidgetSchema$1,
-      toGrpcRequest: toWidget$1,
-      fromGrpcRequest: fromWidget$1,
-      toGrpcResponse: toWidget$1,
-      fromGrpcResponse: fromWidget$1,
     },
   ],
 ]);

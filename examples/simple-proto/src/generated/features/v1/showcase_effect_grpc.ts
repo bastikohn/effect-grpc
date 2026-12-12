@@ -3,9 +3,8 @@
 /* eslint-disable */
 
 import { Context, Effect, Layer, Schema, Stream } from "effect";
-import { FeatureUserSchema, fromFeatureUser, toFeatureUser } from "./common_effect_grpc.js";
-import { Buffer } from "node:buffer";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { FeatureUserSchema } from "./common_effect_grpc.js";
+import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcSchema, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { FeatureShowcaseService } from "./showcase_pb.js";
 
 export const UserStateSchema = Schema.Number;
@@ -20,8 +19,8 @@ export const FeatureRequestSchema = Schema.Struct({
   labels: Schema.Record(Schema.String, Schema.String),
   counts: Schema.Record(Schema.String, Schema.Number),
   reviewers: Schema.Record(Schema.String, Schema.suspend((): typeof LocalUserSchema => LocalUserSchema)),
-  createdAt: Schema.optional(Schema.Date),
-  ttl: Schema.optional(Schema.Duration),
+  createdAt: Schema.optional(GrpcSchema.Timestamp),
+  ttl: Schema.optional(GrpcSchema.Duration),
   payload: Schema.Uint8Array,
   sequence: Schema.BigInt,
   contact: Schema.Union([Schema.Struct({ case: Schema.Literal("contactEmail"), value: Schema.String }), Schema.Struct({ case: Schema.Literal("contactUser"), value: Schema.suspend((): typeof LocalUserSchema => LocalUserSchema) }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
@@ -57,182 +56,6 @@ export const LocalUserSchema = Schema.Struct({
 });
 export type LocalUser = Schema.Schema.Type<typeof LocalUserSchema>;
 
-const compact = <T extends Record<string, unknown>>(object: T): T => {
-  const result: Record<string, unknown> = {};
-  for (const key of Object.keys(object)) {
-    if (object[key] !== undefined) result[key] = object[key];
-  }
-  return result as T;
-};
-
-const fromGrpc$Bytes = (value: Uint8Array): string =>
-  Buffer.from(value).toString("base64");
-
-const toGrpc$Bytes = (value: unknown): Uint8Array =>
-  Uint8Array.from(Buffer.from(value as string, "base64"));
-
-const fromGrpc$GoogleProtobufTimestamp = (value: unknown): string => {
-  const message = value as { readonly seconds?: bigint | number; readonly nanos?: number };
-  const seconds = Number(message.seconds ?? 0);
-  const nanos = message.nanos ?? 0;
-  return new Date(seconds * 1000 + Math.trunc(nanos / 1_000_000)).toISOString();
-};
-
-const toGrpc$GoogleProtobufTimestamp = (value: unknown) => {
-  const millis = new Date(value as string).getTime();
-  const seconds = Math.floor(millis / 1000);
-  return {
-    seconds: BigInt(seconds),
-    nanos: Math.trunc((millis - seconds * 1000) * 1_000_000),
-  };
-};
-
-const fromGrpc$GoogleProtobufDuration = (value: unknown) => {
-  const message = value as { readonly seconds?: bigint | number; readonly nanos?: number };
-  const nanos = BigInt(message.seconds ?? 0) * 1_000_000_000n + BigInt(message.nanos ?? 0);
-  return nanos % 1_000_000n === 0n ? { _tag: "Millis", value: Number(nanos / 1_000_000n) } : { _tag: "Nanos", value: String(nanos) };
-};
-
-const toGrpc$GoogleProtobufDuration = (value: unknown) => {
-  const duration = value as { readonly _tag?: string; readonly value?: unknown };
-  const nanos = duration._tag === "Millis"
-    ? BigInt(duration.value as number) * 1_000_000n
-    : duration._tag === "Nanos"
-      ? BigInt(duration.value as string)
-      : (() => { throw new Error(`Unsupported Duration encoding: ${duration._tag}`); })();
-  return {
-    seconds: nanos / 1_000_000_000n,
-    nanos: Number(nanos % 1_000_000_000n),
-  };
-};
-
-const fromGrpc$FeatureRequest_contactOneof = (value: unknown): unknown => {
-  const oneof = (value ?? { case: undefined }) as { readonly case?: string; readonly value?: unknown };
-  switch (oneof.case ?? undefined) {
-    case "contactEmail":
-      return { case: "contactEmail", value: (oneof.value) as string };
-    case "contactUser":
-      return { case: "contactUser", value: fromLocalUser(oneof.value) };
-    case undefined:
-      return { case: null };
-    default:
-      throw new Error(`Unknown oneof case contact: ${oneof.case}`);
-  }
-};
-
-const toGrpc$FeatureRequest_contactOneof = (value: unknown): unknown => {
-  const oneof = value ?? { case: undefined };
-  const message = oneof as { readonly case?: string; readonly value?: unknown };
-  switch (message.case ?? undefined) {
-    case "contactEmail":
-      return { case: "contactEmail", value: (message.value) as string };
-    case "contactUser":
-      return { case: "contactUser", value: toLocalUser(message.value) };
-    case undefined:
-      return { case: undefined };
-    default:
-      throw new Error(`Unknown oneof case contact: ${message.case}`);
-  }
-};
-
-export const fromFeatureRequest = (message: unknown): unknown => compact({
-  tags: ((CodegenSupport.readField(message, "tags") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as string),
-  scores: ((CodegenSupport.readField(message, "scores") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as number),
-  notes: ((CodegenSupport.readField(message, "notes") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => fromNote(value)),
-  state: CodegenSupport.readField(message, "state") as UserState,
-  owner: CodegenSupport.readField(message, "owner") == null ? undefined : fromFeatureUser(CodegenSupport.readField(message, "owner")),
-  labels: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "labels") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, (value) as string])),
-  counts: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "counts") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, (value) as number])),
-  reviewers: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "reviewers") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, fromLocalUser(value)])),
-  createdAt: CodegenSupport.readField(message, "createdAt") == null ? undefined : fromGrpc$GoogleProtobufTimestamp(CodegenSupport.readField(message, "createdAt")),
-  ttl: CodegenSupport.readField(message, "ttl") == null ? undefined : fromGrpc$GoogleProtobufDuration(CodegenSupport.readField(message, "ttl")),
-  payload: fromGrpc$Bytes((CodegenSupport.readField(message, "payload")) as Uint8Array),
-  sequence: String(CodegenSupport.readField(message, "sequence")),
-  contact: fromGrpc$FeatureRequest_contactOneof(CodegenSupport.readField(message, "contact")),
-});
-
-export const toFeatureRequest = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    tags: ((CodegenSupport.readField(message, "tags") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as string),
-    scores: ((CodegenSupport.readField(message, "scores") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => (value) as number),
-    notes: ((CodegenSupport.readField(message, "notes") as ReadonlyArray<unknown> | undefined) ?? []).map((value) => toNote(value)),
-    state: CodegenSupport.readField(message, "state") as number,
-    owner: CodegenSupport.readField(message, "owner") == null ? undefined : toFeatureUser(CodegenSupport.readField(message, "owner")),
-    labels: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "labels") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, (value) as string])),
-    counts: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "counts") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, (value) as number])),
-    reviewers: Object.fromEntries(Object.entries((CodegenSupport.readField(message, "reviewers") as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => [key, toLocalUser(value)])),
-    createdAt: CodegenSupport.readField(message, "createdAt") == null ? undefined : toGrpc$GoogleProtobufTimestamp(CodegenSupport.readField(message, "createdAt")),
-    ttl: CodegenSupport.readField(message, "ttl") == null ? undefined : toGrpc$GoogleProtobufDuration(CodegenSupport.readField(message, "ttl")),
-    payload: toGrpc$Bytes(CodegenSupport.readField(message, "payload")),
-    sequence: BigInt((CodegenSupport.readField(message, "sequence")) as string),
-    contact: toGrpc$FeatureRequest_contactOneof(CodegenSupport.readField(message, "contact")),
-  });
-};
-
-export const fromFeatureResponse = (message: unknown): unknown => compact({
-  request: CodegenSupport.readField(message, "request") == null ? undefined : fromFeatureRequest(CodegenSupport.readField(message, "request")),
-  summary: (CodegenSupport.readField(message, "summary")) as string,
-});
-
-export const toFeatureResponse = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    request: CodegenSupport.readField(message, "request") == null ? undefined : toFeatureRequest(CodegenSupport.readField(message, "request")),
-    summary: (CodegenSupport.readField(message, "summary")) as string,
-  });
-};
-
-export const fromNote = (message: unknown): unknown => compact({
-  text: (CodegenSupport.readField(message, "text")) as string,
-});
-
-export const toNote = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    text: (CodegenSupport.readField(message, "text")) as string,
-  });
-};
-
-export const fromUploadSummary = (message: unknown): unknown => compact({
-  count: (CodegenSupport.readField(message, "count")) as number,
-  joined: (CodegenSupport.readField(message, "joined")) as string,
-});
-
-export const toUploadSummary = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    count: (CodegenSupport.readField(message, "count")) as number,
-    joined: (CodegenSupport.readField(message, "joined")) as string,
-  });
-};
-
-export const fromChatMessage = (message: unknown): unknown => compact({
-  text: (CodegenSupport.readField(message, "text")) as string,
-  sequence: (CodegenSupport.readField(message, "sequence")) as number,
-});
-
-export const toChatMessage = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    text: (CodegenSupport.readField(message, "text")) as string,
-    sequence: (CodegenSupport.readField(message, "sequence")) as number,
-  });
-};
-
-export const fromLocalUser = (message: unknown): unknown => compact({
-  id: (CodegenSupport.readField(message, "id")) as string,
-  role: (CodegenSupport.readField(message, "role")) as string,
-});
-
-export const toLocalUser = (value: unknown): Record<string, unknown> => {
-  const message = value as Record<string, unknown>;
-  return compact({
-    id: (CodegenSupport.readField(message, "id")) as string,
-    role: (CodegenSupport.readField(message, "role")) as string,
-  });
-};
-
 export const FeatureShowcaseServiceGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
   [
     "features.v1.FeatureShowcaseService/Describe",
@@ -243,10 +66,6 @@ export const FeatureShowcaseServiceGrpcRegistry = new Map<string, GrpcMethodRegi
       localName: "describe",
       payloadSchema: FeatureRequestSchema,
       successSchema: FeatureResponseSchema,
-      toGrpcRequest: toFeatureRequest,
-      fromGrpcRequest: fromFeatureRequest,
-      toGrpcResponse: toFeatureResponse,
-      fromGrpcResponse: fromFeatureResponse,
     },
   ],
   [
@@ -258,10 +77,6 @@ export const FeatureShowcaseServiceGrpcRegistry = new Map<string, GrpcMethodRegi
       localName: "uploadNotes",
       payloadSchema: NoteSchema,
       successSchema: UploadSummarySchema,
-      toGrpcRequest: toNote,
-      fromGrpcRequest: fromNote,
-      toGrpcResponse: toUploadSummary,
-      fromGrpcResponse: fromUploadSummary,
     },
   ],
   [
@@ -273,10 +88,6 @@ export const FeatureShowcaseServiceGrpcRegistry = new Map<string, GrpcMethodRegi
       localName: "chat",
       payloadSchema: ChatMessageSchema,
       successSchema: ChatMessageSchema,
-      toGrpcRequest: toChatMessage,
-      fromGrpcRequest: fromChatMessage,
-      toGrpcResponse: toChatMessage,
-      fromGrpcResponse: fromChatMessage,
     },
   ],
 ]);

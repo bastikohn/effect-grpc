@@ -43,18 +43,13 @@ export const bearerInterceptorFrom = <R>(
 /**
  * {@link bearerInterceptorFrom} wired to the {@link BearerToken} service: the
  * token is re-read on every request, so a token rotated by a background
- * refresher (e.g. {@link refreshingTokenLayer}) is always current.
+ * refresher (e.g. {@link layerRefreshingToken}) is always current.
  */
 export const bearerInterceptor: Effect.Effect<Interceptor, never, BearerToken> =
-  bearerInterceptorFrom(
-    Effect.gen(function* () {
-      const service = yield* BearerToken;
-      return yield* service.read;
-    }),
-  );
+  bearerInterceptorFrom(BearerToken.use((service) => service.read));
 
 /** {@link BearerToken} layer for a fixed token that never rotates. */
-export const staticTokenLayer = (token: string): Layer.Layer<BearerToken> =>
+export const layerStaticToken = (token: string): Layer.Layer<BearerToken> =>
   Layer.succeed(BearerToken, { read: Effect.succeed(token) });
 
 export interface RefreshingTokenOptions<E, R, E2, R2> {
@@ -81,7 +76,7 @@ export interface RefreshingTokenOptions<E, R, E2, R2> {
  * exactly as long as the layer's scope, and {@link bearerInterceptor} picks up
  * each rotation on the next request.
  */
-export const refreshingTokenLayer = <E, R, E2, R2>(
+export const layerRefreshingToken = <E, R, E2, R2>(
   options: RefreshingTokenOptions<E, R, E2, R2>,
 ): Layer.Layer<BearerToken, E, R | R2> =>
   Layer.effect(

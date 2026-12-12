@@ -407,10 +407,10 @@ describe("GrpcAuth", () => {
     expect(GrpcAuth.bearerInterceptor).type.toBe<
       Effect.Effect<Interceptor, never, GrpcAuth.BearerToken>
     >();
-    expect(GrpcAuth.staticTokenLayer("token")).type.toBe<
+    expect(GrpcAuth.layerStaticToken("token")).type.toBe<
       Layer.Layer<GrpcAuth.BearerToken>
     >();
-    expect(GrpcAuth.refreshingTokenLayer).type.toBeCallableWith({
+    expect(GrpcAuth.layerRefreshingToken).type.toBeCallableWith({
       acquire: Effect.succeed("token"),
       refresh: (current: string) => Effect.succeed(current),
       interval: "1 hour",

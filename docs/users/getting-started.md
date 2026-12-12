@@ -181,17 +181,17 @@ Layer.unwrap(
       interceptors: [interceptor],
     });
   }),
-).pipe(Layer.provide(GrpcAuth.staticTokenLayer(token)));
+).pipe(Layer.provide(GrpcAuth.layerStaticToken(token)));
 ```
 
 For tokens minted by an auth endpoint and re-minted on a cadence, provide the
-`BearerToken` service with `refreshingTokenLayer`: it acquires once, holds the
+`BearerToken` service with `layerRefreshingToken`: it acquires once, holds the
 token in a `Ref`, and forks a scoped daemon that re-mints every `interval`.
 Refresh failures are logged and skipped — the previous token stays in place
 until the next tick — so bake retries for transient failures into `refresh`:
 
 ```ts
-GrpcAuth.refreshingTokenLayer({
+GrpcAuth.layerRefreshingToken({
   acquire: login(credentials),
   refresh: (current) => renew(current).pipe(Effect.retry(transientOnly)),
   interval: "1 hour",

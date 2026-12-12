@@ -66,39 +66,40 @@ export interface Server {
  * Failing to bind (the port is taken, the certificate is unusable) is a
  * defect: it is a deployment error, not something a caller recovers from.
  */
-export const make = <H extends GrpcServer.Handlers<any>>(
+export const make = Effect.fnUntraced(function* <
+  H extends GrpcServer.Handlers<any>,
+>(
   options: Options<H>,
-): Effect.Effect<Server, never, Scope.Scope | GrpcServer.Requirements<H>> =>
-  Effect.gen(function* () {
-    const routes = yield* GrpcServer.toRoutes(options.services);
-    const handler = connectNodeAdapter({
-      routes,
-      // connect wants a mutable array; copy so the caller's stays untouched.
-      interceptors: [...(options.interceptors ?? [])],
-    });
-    const { server } = yield* Effect.acquireRelease(
-      Effect.promise(() => listen(options, handler)),
-      ({ server, sessions }) =>
-        Effect.promise(() =>
-          closeServer(server, sessions, options.shutdownTimeoutMs ?? 5_000),
-        ),
-    );
-    const { port } = server.address() as AddressInfo;
-    const security =
-      options.tls === undefined
-        ? ""
-        : options.tls.clientCa === undefined
-          ? " (TLS)"
-          : " (mTLS)";
-
-    yield* Effect.logInfo(
-      `gRPC server listening on ${options.host}:${port}${security}`,
-    );
-    yield* Effect.addFinalizer(() =>
-      Effect.logInfo(`gRPC server stopped on ${options.host}:${port}`),
-    );
-    return { host: options.host, port };
+): Effect.fn.Return<Server, never, Scope.Scope | GrpcServer.Requirements<H>> {
+  const routes = yield* GrpcServer.toRoutes(options.services);
+  const handler = connectNodeAdapter({
+    routes,
+    // connect wants a mutable array; copy so the caller's stays untouched.
+    interceptors: [...(options.interceptors ?? [])],
   });
+  const { server } = yield* Effect.acquireRelease(
+    Effect.promise(() => listen(options, handler)),
+    ({ server, sessions }) =>
+      Effect.promise(() =>
+        closeServer(server, sessions, options.shutdownTimeoutMs ?? 5_000),
+      ),
+  );
+  const { port } = server.address() as AddressInfo;
+  const security =
+    options.tls === undefined
+      ? ""
+      : options.tls.clientCa === undefined
+        ? " (TLS)"
+        : " (mTLS)";
+
+  yield* Effect.logInfo(
+    `gRPC server listening on ${options.host}:${port}${security}`,
+  );
+  yield* Effect.addFinalizer(() =>
+    Effect.logInfo(`gRPC server stopped on ${options.host}:${port}`),
+  );
+  return { host: options.host, port };
+});
 
 /**
  * {@link make} as a layer: the server runs for as long as the layer is alive,

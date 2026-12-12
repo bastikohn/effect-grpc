@@ -51,20 +51,20 @@ describe("bearerInterceptor", () => {
   });
 });
 
-describe("staticTokenLayer", () => {
+describe("layerStaticToken", () => {
   it("always yields the fixed token", async () => {
     const token = await Effect.runPromise(
       Effect.gen(function* () {
         const service = yield* GrpcAuth.BearerToken;
         return yield* service.read;
-      }).pipe(Effect.provide(GrpcAuth.staticTokenLayer("fixed"))),
+      }).pipe(Effect.provide(GrpcAuth.layerStaticToken("fixed"))),
     );
 
     expect(token).toBe("fixed");
   });
 });
 
-describe("refreshingTokenLayer", () => {
+describe("layerRefreshingToken", () => {
   const readToken = Effect.gen(function* () {
     const service = yield* GrpcAuth.BearerToken;
     return yield* service.read;
@@ -89,7 +89,7 @@ describe("refreshingTokenLayer", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const context = yield* Layer.build(
-            GrpcAuth.refreshingTokenLayer({
+            GrpcAuth.layerRefreshingToken({
               acquire: Effect.succeed("initial"),
               refresh: (current) => Effect.succeed(`${current}+`),
               interval: "10 millis",
@@ -115,7 +115,7 @@ describe("refreshingTokenLayer", () => {
           const failedOnce = yield* Deferred.make<void>();
           const calls = yield* Ref.make(0);
           const context = yield* Layer.build(
-            GrpcAuth.refreshingTokenLayer({
+            GrpcAuth.layerRefreshingToken({
               acquire: Effect.succeed("v1"),
               refresh: () =>
                 Ref.updateAndGet(calls, (n) => n + 1).pipe(

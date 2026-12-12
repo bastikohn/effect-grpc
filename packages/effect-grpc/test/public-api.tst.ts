@@ -355,6 +355,9 @@ describe("GrpcServer", () => {
     expect(context.metadata).type.toBe<GrpcMetadata.GrpcMetadata>();
     expect(context.signal).type.toBe<AbortSignal>();
     expect(context.remainingTimeoutMs()).type.toBe<number | undefined>();
+    expect(GrpcServer.forwardDeadline(context, { metadata })).type.toBe<
+      Effect.Effect<GrpcClient.CallOptions, StatusError>
+    >();
     // A typed value is exactly its key's type, defaults included — no
     // `unknown` to narrow and no cast to reach for.
     expect(

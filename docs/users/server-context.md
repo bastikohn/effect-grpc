@@ -46,24 +46,33 @@ streaming handler keeps that call's view for as long as it iterates.
   server interceptor, or the key's declared default when nothing set it.
   Keys are connect's `createContextKey`; there is no second key factory.
 
-### Zero means two different things
+### Forwarding the deadline
 
-`remainingTimeoutMs() === 0` means the upstream budget is **exhausted**. A
-`timeoutMs` of zero (or any non-positive value) on an outgoing
-`GrpcClient.CallOptions` means **no deadline**. Never forward the number blindly to
-a downstream call:
+A handler that calls another service should not outlive its own caller's
+deadline. `GrpcServer.forwardDeadline` turns what is left of the incoming
+deadline into the options of the outgoing call:
 
 ```ts
-const remaining = context.remainingTimeoutMs();
-const options =
-  remaining === undefined
-    ? {}
-    : remaining > 0
-      ? { timeoutMs: remaining }
-      : undefined; // budget exhausted — fail fast instead of calling on
+get: (request, context) =>
+  GrpcServer.forwardDeadline(context, { metadata }).pipe(
+    Effect.flatMap((options) => inventory.reserve(request, options)),
+  );
 ```
 
-Automatic deadline propagation is not part of this release.
+- A `timeoutMs` already in the options wins when it is tighter; everything
+  else in them is kept.
+- Once the incoming deadline has elapsed it fails with `deadline_exceeded`
+  instead of starting the call.
+- A call that came without a deadline leaves the options as they are.
+
+The remaining time is read when the effect runs: run it right before the
+downstream call (inside `Stream.unwrap` for a streaming one) and do not reuse
+its result for a later call. Forwarding is opt-in — nothing is propagated
+unless a handler asks.
+
+Do not pass `remainingTimeoutMs()` as `timeoutMs` by hand: `0` there means
+the budget is **exhausted**, while a non-positive `timeoutMs` on
+`GrpcClient.CallOptions` means **no deadline**.
 
 ## Server interceptors
 

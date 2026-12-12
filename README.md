@@ -84,15 +84,15 @@ Shipped:
 - [x] OpenTelemetry tracing and metrics for clients and servers
       (semconv spans and duration histograms, exporter-agnostic; see
       [observability](docs/users/observability.md)).
-- [x] Published beta releases: `0.1.x` (Effect v3, npm `latest`) and
-      `1.0.0-beta.x` (Effect v4, npm `next`).
-- [x] Track Effect v4 to a stable release (`effect@^4.2.1`).
+- [x] Published beta releases: `1.0.0-beta.x` on npm `next`.
+- [x] Track Effect v4 to a stable release (`effect@^4.2.1`). The `0.1.x`
+      line for Effect v3 is no longer maintained.
 
 Planned:
 
 - [ ] Client retry policies.
 - [ ] gRPC-Web support.
-- [ ] Stable `1.0.0` release from the main (v4) line.
+- [ ] Stable `1.0.0` release.
 
 Runtime `.proto` loading stays out of scope: code generation is build-time by
 design.

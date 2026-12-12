@@ -1,10 +1,7 @@
 import { Effect } from "effect";
 
-import {
-  GrpcNodeClient,
-  GrpcNodeServer,
-  type GrpcServer,
-} from "@effect-grpc/effect-grpc";
+import { type GrpcServer } from "@effect-grpc/effect-grpc";
+import { GrpcNodeClient, GrpcNodeServer } from "@effect-grpc/effect-grpc/node";
 
 /**
  * Serves `options` on a free local port for as long as `use` runs, handing

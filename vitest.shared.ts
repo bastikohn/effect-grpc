@@ -11,6 +11,11 @@ export const createVitestConfig = (aliases: Record<string, string> = {}) =>
   defineConfig({
     resolve: {
       alias: {
+        // The more specific entry first: a string alias also matches as a
+        // path prefix.
+        "@effect-grpc/effect-grpc/node": resolveRepoPath(
+          "packages/effect-grpc/src/node.ts",
+        ),
         "@effect-grpc/effect-grpc": resolveRepoPath(
           "packages/effect-grpc/src/index.ts",
         ),

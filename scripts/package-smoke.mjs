@@ -203,7 +203,8 @@ message User {
   writeFileSync(
     join(consumerDir, "smoke.ts"),
     `import { Effect, Layer, Stream } from "effect";
-import { GrpcNodeClient, GrpcNodeServer, GrpcServer, GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { GrpcServer, GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { GrpcNodeClient, GrpcNodeServer } from "@effect-grpc/effect-grpc/node";
 import { plugin } from "@effect-grpc/protoc-gen-effect-grpc";
 import { UserService, UserServiceClient } from "./src/generated/demo/v1/user_service_effect_grpc.js";
 
@@ -239,6 +240,7 @@ console.log(error.code, Boolean(plugin), serverLayer, clientLayer);
     `import runtimePackage from "@effect-grpc/effect-grpc/package.json" with { type: "json" };
 import codegenPackage from "@effect-grpc/protoc-gen-effect-grpc/package.json" with { type: "json" };
 import * as runtime from "@effect-grpc/effect-grpc";
+import * as runtimeNode from "@effect-grpc/effect-grpc/node";
 import * as codegen from "@effect-grpc/protoc-gen-effect-grpc";
 
 const assert = (condition, message) => {
@@ -277,6 +279,9 @@ assert(runtime.GrpcClient, "missing GrpcClient root export");
 assert(runtime.GrpcServer, "missing GrpcServer root export");
 assert(runtime.GrpcService, "missing GrpcService root export");
 assert(runtime.GrpcStatusError, "missing GrpcStatusError root export");
+assert(!("GrpcNodeServer" in runtime), "Node-only module leaked into the root export");
+assert(runtimeNode.GrpcNodeClient, "missing GrpcNodeClient /node export");
+assert(runtimeNode.GrpcNodeServer, "missing GrpcNodeServer /node export");
 assert(codegen.plugin, "missing plugin root export");
 assert(runtimePackage.name === "@effect-grpc/effect-grpc", "runtime package.json import failed");
 assert(codegenPackage.name === "@effect-grpc/protoc-gen-effect-grpc", "codegen package.json import failed");

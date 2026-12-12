@@ -38,6 +38,38 @@ export default defineConfig({
       "oxc/no-map-spread": "off",
       "typescript/no-extraneous-class": "off",
     },
+    overrides: [
+      {
+        // The package root must run anywhere connect does — browsers and
+        // edge runtimes included. Node-only code lives in the `GrpcNode*`
+        // modules, exported from the `/node` entry.
+        files: ["packages/effect-grpc/src/**"],
+        rules: {
+          "eslint/no-restricted-globals": ["error", "Buffer", "process"],
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: ["node:*", "@connectrpc/connect-node", "**/GrpcNode*"],
+                  message: "Node-only: keep it in a GrpcNode* module.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: [
+          "packages/effect-grpc/src/GrpcNode*.ts",
+          "packages/effect-grpc/src/node.ts",
+        ],
+        rules: {
+          "eslint/no-restricted-globals": "off",
+          "eslint/no-restricted-imports": "off",
+        },
+      },
+    ],
     options: {
       typeAware: false,
       typeCheck: false,

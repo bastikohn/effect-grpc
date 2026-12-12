@@ -11,8 +11,6 @@ import {
   GrpcClient,
   GrpcHealth,
   type GrpcMetadata,
-  GrpcNodeClient,
-  GrpcNodeServer,
   GrpcReflection,
   GrpcSchema,
   GrpcServer,
@@ -20,6 +18,7 @@ import {
   GrpcStatusError,
   type GrpcStatusCode,
 } from "@effect-grpc/effect-grpc";
+import { GrpcNodeClient, GrpcNodeServer } from "@effect-grpc/effect-grpc/node";
 
 import {
   TestClient,

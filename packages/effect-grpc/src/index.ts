@@ -2,8 +2,6 @@ export * as GrpcAuth from "./GrpcAuth.js";
 export * as GrpcClient from "./GrpcClient.js";
 export * as GrpcHealth from "./GrpcHealth.js";
 export * as GrpcMetadata from "./GrpcMetadata.js";
-export * as GrpcNodeClient from "./GrpcNodeClient.js";
-export * as GrpcNodeServer from "./GrpcNodeServer.js";
 export * as GrpcReflection from "./GrpcReflection.js";
 export * as GrpcSchema from "./GrpcSchema.js";
 export * as GrpcServer from "./GrpcServer.js";

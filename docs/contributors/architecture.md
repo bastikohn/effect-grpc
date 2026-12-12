@@ -48,8 +48,12 @@ Server-side cross-cutting behaviour is connect's: `GrpcNodeServer` forwards
 native `Interceptor`s to the connect node adapter, once, and nowhere else.
 There is no second interceptor dispatcher and no Effect middleware pipeline.
 
-Symbols exported from package roots are public. Files under `internal/*` are
-not public and package exports intentionally block those subpaths.
+The runtime has two entry points. The package root is portable: it runs
+wherever connect does, browsers and edge runtimes included, and a lint rule
+keeps Node built-ins out of it. `@effect-grpc/effect-grpc/node` adds the
+`GrpcNode*` modules. Generated code imports only the root. Files under
+`internal/*` are not public and package exports intentionally block those
+subpaths.
 
 ## Codegen
 

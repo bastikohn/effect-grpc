@@ -39,11 +39,8 @@ requests and responses are plain domain values, and failures are
 
 ```ts
 import { NodeRuntime } from "@effect/platform-node";
-import {
-  GrpcNodeServer,
-  GrpcServer,
-  GrpcStatusError,
-} from "@effect-grpc/effect-grpc";
+import { GrpcServer, GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { GrpcNodeServer } from "@effect-grpc/effect-grpc/node";
 import { Effect, Layer, Stream } from "effect";
 
 import { UserService } from "./generated/demo/v1/user_service_effect_grpc.js";
@@ -104,7 +101,7 @@ The generated client is a `Context.Service`. Its `layer` needs only a
 `GrpcNodeClient.layerProtocol` is native gRPC over HTTP/2:
 
 ```ts
-import { GrpcNodeClient } from "@effect-grpc/effect-grpc";
+import { GrpcNodeClient } from "@effect-grpc/effect-grpc/node";
 import { Effect, Layer, Stream } from "effect";
 
 import { UserServiceClient } from "./generated/demo/v1/user_service_effect_grpc.js";
@@ -127,6 +124,10 @@ const program = Effect.gen(function* () {
 
 One protocol layer serves every client built on it, so several generated
 clients can share a connection.
+
+Generated clients are not tied to Node: the package root has no Node
+dependencies, and `GrpcClient.layerProtocolConnect({ transport })` runs them
+over any connect `Transport` — gRPC-web or Connect in a browser, for example.
 
 Every client method takes `GrpcClient.CallOptions` as its last argument:
 

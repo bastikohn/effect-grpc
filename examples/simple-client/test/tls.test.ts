@@ -3,11 +3,8 @@ import * as path from "node:path";
 import { Effect, Layer, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
-import {
-  GrpcNodeClient,
-  GrpcNodeServer,
-  GrpcServer,
-} from "@effect-grpc/effect-grpc";
+import { GrpcServer } from "@effect-grpc/effect-grpc";
+import { GrpcNodeClient, GrpcNodeServer } from "@effect-grpc/effect-grpc/node";
 import {
   UserService,
   UserServiceClient,

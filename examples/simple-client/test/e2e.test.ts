@@ -9,11 +9,8 @@ import {
 import { Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
-import {
-  GrpcNodeServer,
-  GrpcServer,
-  GrpcStatusError,
-} from "@effect-grpc/effect-grpc";
+import { GrpcServer, GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { GrpcNodeServer } from "@effect-grpc/effect-grpc/node";
 import {
   UserService,
   UserServiceClient,

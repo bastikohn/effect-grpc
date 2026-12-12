@@ -78,7 +78,11 @@ describe("GrpcMetadata", () => {
     const bytes = new Uint8Array([0, 1, 250, 255]);
     const headers = GrpcMetadata.toHeaders([["x-trace-bin", bytes]]);
 
-    expect(headers.get("x-trace-bin")).toBe("AAH6/w==");
+    // Unpadded, as the gRPC spec asks senders to emit; both forms decode.
+    expect(headers.get("x-trace-bin")).toBe("AAH6/w");
+    expect(
+      GrpcMetadata.fromHeaders(new Headers({ "x-trace-bin": "AAH6/w==" })),
+    ).toEqual([["x-trace-bin", bytes]]);
     expect(GrpcMetadata.fromHeaders(headers)).toEqual([["x-trace-bin", bytes]]);
   });
 

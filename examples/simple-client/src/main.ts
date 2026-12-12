@@ -2,7 +2,8 @@ import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Duration, Effect, Layer, Stream } from "effect";
 import { CliError, Command, Flag } from "effect/cli";
 
-import { GrpcNodeClient, type GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { type GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { GrpcNodeClient } from "@effect-grpc/effect-grpc/node";
 import { UserServiceClient } from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
 import { FeatureShowcaseServiceClient } from "@effect-grpc/simple-proto/generated/features/v1/showcase_effect_grpc";
 

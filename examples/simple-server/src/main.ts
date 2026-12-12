@@ -2,11 +2,11 @@ import { NodeRuntime } from "@effect/platform-node";
 import { Effect, Layer, Stream } from "effect";
 
 import {
-  GrpcNodeServer,
   GrpcReflection,
   GrpcServer,
   GrpcStatusError,
 } from "@effect-grpc/effect-grpc";
+import { GrpcNodeServer } from "@effect-grpc/effect-grpc/node";
 import { UserService } from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
 
 import { FeatureShowcaseLive } from "./featureShowcase.ts";

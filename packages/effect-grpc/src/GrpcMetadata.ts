@@ -1,3 +1,6 @@
+import { base64Decode } from "@bufbuild/protobuf/wire";
+import { encodeBinaryHeader } from "@connectrpc/connect";
+
 export type GrpcMetadataValue = string | Uint8Array;
 
 export type GrpcMetadata = ReadonlyArray<
@@ -54,15 +57,24 @@ export const toHeaders = (metadata: GrpcMetadata): Headers => {
 };
 
 /**
- * `Buffer.from` accepts both halves of the union at runtime, so one branch
- * covers every combination the key allows: bytes under a `-bin` key, and the
- * unvalidated leftovers of the error path (`GrpcStatusError` trailers are not
- * call metadata) where base64 still beats stringifying a `Uint8Array`.
+ * Anything that is not a string under an ASCII key goes out as base64: bytes
+ * under a `-bin` key, and the unvalidated leftovers of the error path
+ * (`GrpcStatusError` trailers are not call metadata), where base64 still
+ * beats stringifying a `Uint8Array`.
  */
 const encodeValue = (key: string, value: GrpcMetadataValue): string =>
   typeof value === "string" && !isBinaryKey(key)
     ? value
-    : Buffer.from(value as Uint8Array).toString("base64");
+    : encodeBinaryHeader(value);
 
-const base64ToBytes = (value: string): Uint8Array =>
-  new Uint8Array(Buffer.from(value.trim(), "base64"));
+/**
+ * Metadata is read on error paths too, where throwing would mask the
+ * original failure, so a value that is not base64 yields no bytes instead.
+ */
+const base64ToBytes = (value: string): Uint8Array => {
+  try {
+    return base64Decode(value.trim());
+  } catch {
+    return new Uint8Array();
+  }
+};

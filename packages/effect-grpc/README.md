@@ -27,6 +27,11 @@ and generated clients with TypeScript 5.9.3 and 7.0.2.
 > Install from the `next` dist-tag for Effect v4, or `latest` for the Effect
 > v3 line.
 
+The package root is portable — it has no Node dependencies, so generated
+clients also run in browsers and edge runtimes over any connect transport
+(`GrpcClient.layerProtocolConnect`). The native HTTP/2 client and server live
+in `@effect-grpc/effect-grpc/node`.
+
 ## Quickstart
 
 Generate code from your `.proto` files first (see
@@ -35,7 +40,8 @@ Then implement and serve a service:
 
 ```ts
 import { NodeRuntime } from "@effect/platform-node";
-import { GrpcNodeServer, GrpcServer } from "@effect-grpc/effect-grpc";
+import { GrpcServer } from "@effect-grpc/effect-grpc";
+import { GrpcNodeServer } from "@effect-grpc/effect-grpc/node";
 import { Effect, Layer } from "effect";
 
 import { UserService } from "./generated/demo/v1/user_service_effect_grpc.js";
@@ -57,7 +63,7 @@ NodeRuntime.runMain(Layer.launch(ServerLive));
 And call it with the generated client:
 
 ```ts
-import { GrpcNodeClient } from "@effect-grpc/effect-grpc";
+import { GrpcNodeClient } from "@effect-grpc/effect-grpc/node";
 import { Effect, Layer } from "effect";
 
 import { UserServiceClient } from "./generated/demo/v1/user_service_effect_grpc.js";

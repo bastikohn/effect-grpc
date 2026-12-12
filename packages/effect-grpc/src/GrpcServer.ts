@@ -1,5 +1,5 @@
 import type { ConnectRouter, ContextKey } from "@connectrpc/connect";
-import type { Effect, Stream } from "effect";
+import type { Effect, Scope, Stream } from "effect";
 
 import type * as GrpcMetadata from "./GrpcMetadata.js";
 import type { GrpcService, Method } from "./GrpcService.js";
@@ -45,7 +45,8 @@ export interface CallContext {
  * The handler of one RPC, shaped by its call kind: effect-shaped kinds
  * (unary, client-streaming) return an `Effect`, stream-shaped kinds
  * (server-streaming, bidi-streaming) a `Stream`. Requests and responses are
- * domain values — the server owns the codecs.
+ * domain values — the server owns the codecs. Each call runs in a `Scope` of
+ * its own, closed when the call ends, so a handler may acquire resources.
  */
 export type Handler<M extends Method, R = never> =
   M extends Method<"unary", infer I, infer O>
@@ -117,10 +118,10 @@ type AnyHandler<R> = (
  * });
  * ```
  *
- * Write each handler as a function of its request. The requirements of a
- * point-free one (`chat: Stream.mapEffect(save)`) cannot be read off its
- * generic type, so they come out as `unknown` and the server will not
- * typecheck until the handler takes its request stream explicitly.
+ * Write a handler that needs services as a function of its request. The
+ * requirements of a point-free one (`chat: Stream.mapEffect(save)`) cannot be
+ * read off its generic type, so they come out as `unknown` and the server
+ * will not typecheck until the handler takes its request stream explicitly.
  */
 export const handlers = <
   Service extends GrpcService,
@@ -134,17 +135,25 @@ export const handlers = <
  * The services the handlers of an implementation require. {@link handlers}
  * infers the implementation as a whole and reads `R` off it: TypeScript
  * cannot infer `R` through `Implementation<Service, R>` while `Service` is
- * itself being inferred, nor a union of `R`s from several handlers.
+ * itself being inferred, nor a union of `R`s from several handlers. The
+ * per-call `Scope` is the server's to provide.
  */
-export type ImplementationRequirements<Impl> = HandlerRequirements<
-  Impl[keyof Impl]
+export type ImplementationRequirements<Impl> = Exclude<
+  HandlerRequirements<Impl[keyof Impl]>,
+  Scope.Scope
 >;
 
+// Checked against "needs nothing" first: assignability instantiates a
+// generic point-free handler (`Stream.map(f)`), where `infer` sees `unknown`.
 type HandlerRequirements<H> = H extends (
   ...args: never
-) => Effect.Effect<any, any, infer R> | Stream.Stream<any, any, infer R>
-  ? R
-  : never;
+) => Effect.Effect<any, any, never> | Stream.Stream<any, any, never>
+  ? never
+  : H extends (
+        ...args: never
+      ) => Effect.Effect<any, any, infer R> | Stream.Stream<any, any, infer R>
+    ? R
+    : never;
 
 /**
  * Builds the connect routes serving `services`, for any connect server

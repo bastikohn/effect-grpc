@@ -100,10 +100,11 @@ earlier semconv versions are deprecated and deliberately not emitted.
 
 ## Context propagation
 
-- **`traceparent`** — the client injects a W3C `traceparent` header derived
-  from the current span into every outgoing call; a caller-provided
-  `traceparent` metadata entry always wins, and noop spans (tracing disabled)
-  inject nothing. The server parses incoming `traceparent` (W3C first, then
+- **`traceparent`** — the client injects a W3C `traceparent` header, and a
+  compact `b3` header beside it, derived from the current span into every
+  outgoing call; a caller-provided `traceparent` or `b3` metadata entry
+  always wins — neither header is then injected — and noop spans (tracing
+  disabled) inject nothing. The server parses incoming `traceparent` (W3C first, then
   B3) and parents its span to the resulting `ExternalSpan`.
 - **`tracestate`** is not propagated: Effect's tracer model has no
   `tracestate` field to carry it, and exporters would not read it. Forward it

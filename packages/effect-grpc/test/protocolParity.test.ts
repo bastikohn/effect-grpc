@@ -52,6 +52,37 @@ const underTest = (metadata: GrpcMetadata.GrpcMetadata | undefined) =>
   metadata?.filter(([key]) => key.startsWith("x-parity"));
 
 describe.each(protocols)("GrpcClient.Protocol %s", (_name, protocol) => {
+  it("closes the scope of each call when the call ends", async () => {
+    let open = 0;
+    const resource = Effect.acquireRelease(
+      Effect.sync(() => {
+        open += 1;
+      }),
+      () =>
+        Effect.sync(() => {
+          open -= 1;
+        }),
+    );
+
+    const during = await runWith(
+      protocol,
+      GrpcServer.handlers(TestService, {
+        get: () => Effect.as(resource, "unary"),
+        watch: () => Stream.fromEffect(Effect.as(resource, "stream")),
+        upload: () => Effect.succeed(""),
+        chat: () => Stream.empty,
+      }),
+      Effect.gen(function* () {
+        const client = yield* TestClient;
+        yield* client.get("x");
+        yield* Stream.runDrain(client.watch("x"));
+        return open;
+      }),
+    );
+
+    expect(during).toBe(0);
+  });
+
   it("calls the methods of a class instance on that instance", async () => {
     class Greeter {
       constructor(private readonly greeting: string) {}

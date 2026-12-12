@@ -108,42 +108,48 @@ describe("layerRefreshingToken", () => {
     expect(result).toEqual({ first: "initial", rotated: "initial+" });
   });
 
-  it("keeps the previous token and the daemon alive when a refresh fails", async () => {
-    const rotated = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const failedOnce = yield* Deferred.make<void>();
-          const calls = yield* Ref.make(0);
-          const context = yield* Layer.build(
-            GrpcAuth.layerRefreshingToken({
-              acquire: Effect.succeed("v1"),
-              refresh: () =>
-                Ref.updateAndGet(calls, (n) => n + 1).pipe(
-                  Effect.flatMap((attempt) =>
-                    attempt === 1
-                      ? Deferred.succeed(failedOnce, undefined).pipe(
-                          Effect.andThen(Effect.fail(new Error("transient"))),
-                        )
-                      : Effect.succeed("v2"),
+  it.each([
+    ["fails", Effect.fail(new Error("transient"))],
+    ["dies", Effect.die(new Error("transient"))],
+  ])(
+    "keeps the previous token and the daemon alive when a refresh %s",
+    async (_name, failure) => {
+      const rotated = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const failedOnce = yield* Deferred.make<void>();
+            const calls = yield* Ref.make(0);
+            const context = yield* Layer.build(
+              GrpcAuth.layerRefreshingToken({
+                acquire: Effect.succeed("v1"),
+                refresh: () =>
+                  Ref.updateAndGet(calls, (n) => n + 1).pipe(
+                    Effect.flatMap((attempt) =>
+                      attempt === 1
+                        ? Deferred.succeed(failedOnce, undefined).pipe(
+                            Effect.andThen(failure),
+                          )
+                        : Effect.succeed("v2"),
+                    ),
                   ),
-                ),
-              interval: "10 millis",
-            }),
-          );
+                interval: "10 millis",
+              }),
+            );
 
-          // The failed first cycle must leave the initial token in place.
-          yield* Deferred.await(failedOnce);
-          const afterFailure = yield* readToken.pipe(
-            Effect.provideContext(context),
-          );
-          expect(afterFailure).toBe("v1");
+            // The failed first cycle must leave the initial token in place.
+            yield* Deferred.await(failedOnce);
+            const afterFailure = yield* readToken.pipe(
+              Effect.provideContext(context),
+            );
+            expect(afterFailure).toBe("v1");
 
-          // The next cycle succeeds; the daemon survived the failure.
-          return yield* awaitToken("v2").pipe(Effect.provideContext(context));
-        }),
-      ),
-    );
+            // The next cycle succeeds; the daemon survived the failure.
+            return yield* awaitToken("v2").pipe(Effect.provideContext(context));
+          }),
+        ),
+      );
 
-    expect(rotated).toBe("v2");
-  });
+      expect(rotated).toBe("v2");
+    },
+  );
 });

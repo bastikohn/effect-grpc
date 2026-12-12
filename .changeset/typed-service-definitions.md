@@ -26,10 +26,16 @@ generated server code, no method registry and no per-method client wrapper.
 | `CodegenSupport.GrpcCallOptions`                                             | `GrpcClient.CallOptions`                                                               |
 | `CodegenSupport.GrpcServerContext` (`method.tag`)                            | `GrpcServer.CallContext` (`method.name`)                                               |
 | `GrpcClientProtocol.metadataInterceptor`                                     | `GrpcClient.metadataInterceptor`                                                       |
+| `GrpcClientProtocol.layerFromTransport`                                      | `GrpcClient.layerProtocolConnect`                                                      |
 | `GrpcClientProtocol.makeTransport`, `GrpcClientTlsOptions`                   | `GrpcNodeClient.makeTransport`, `GrpcNodeClient.TlsOptions`                            |
+| `GrpcClientTransportOptions`, `GrpcClientProtocolOptions`                    | `GrpcNodeClient.TransportOptions`, `GrpcNodeClient.ProtocolOptions`                    |
+| `GrpcNodeServer.ServeOptions`, `ServeAllOptions`                             | `GrpcNodeServer.Options`                                                               |
 | `GrpcNodeServer.GrpcServerTlsOptions`, `ServeAllService`                     | `GrpcNodeServer.TlsOptions`, `GrpcServer.Handlers`                                     |
 | `UserServiceClientService`, `UserServiceImplementation`                      | `UserServiceClient["Service"]`, `GrpcServer.Implementation<typeof UserService>`        |
 | `UserServiceClientError`, `GrpcReflection.ReflectionClientError`             | `GrpcStatusError.GrpcStatusError`                                                      |
+
+`GrpcNodeClient` and `GrpcNodeServer` are imported from
+`@effect-grpc/effect-grpc/node`; everything else from the package root.
 
 Other changes:
 

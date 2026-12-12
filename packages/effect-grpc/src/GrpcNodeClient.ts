@@ -48,9 +48,8 @@ export interface ProtocolOptions extends TransportOptions {
 
 /**
  * Builds the native gRPC transport {@link layerProtocol} uses. Wraps connect-node's
- * `createGrpcTransport` so callers configure TLS (`tls` or raw `nodeOptions`),
- * interceptors, compression, and timeouts without depending on
- * `@connectrpc/connect-node`.
+ * `createGrpcTransport`, taking its options (interceptors, compression,
+ * timeouts, raw `nodeOptions`) plus first-class `tls`.
  *
  * Whether the connection uses TLS is decided by the `baseUrl` scheme
  * (`https://` vs `http://`); `tls` refines the handshake — trust anchor,

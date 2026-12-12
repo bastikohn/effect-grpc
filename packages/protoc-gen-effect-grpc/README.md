@@ -51,7 +51,7 @@ supported; the call kind of each method comes from the descriptor.
 ## Install
 
 ```sh
-pnpm add -D @bufbuild/buf @bufbuild/protoc-gen-es @effect-grpc/protoc-gen-effect-grpc
+pnpm add -D @bufbuild/buf @bufbuild/protoc-gen-es @effect-grpc/protoc-gen-effect-grpc@next
 ```
 
 Requires Node.js >= 22.
@@ -86,12 +86,18 @@ pnpm exec buf generate
 
 ## Options
 
-Pass this under `opt:` in `buf.gen.yaml` (or as an `--effect-grpc_opt` flag when
+Pass these under `opt:` in `buf.gen.yaml` (or as `--effect-grpc_opt` flags when
 invoking `protoc` directly):
 
-| Option             | Values             | Default | Description                               |
-| ------------------ | ------------------ | ------- | ----------------------------------------- |
-| `import_extension` | `none`, `js`, `ts` | `none`  | Extension used in generated import paths. |
+| Option             | Values             | Default  | Description                               |
+| ------------------ | ------------------ | -------- | ----------------------------------------- |
+| `target`           | `ts`               | `js+dts` | Required: pass `target=ts`.               |
+| `import_extension` | `none`, `js`, `ts` | `none`   | Extension used in generated import paths. |
+
+Any other `target`, including the default, fails codegen: protoplugin would
+transpile the generated code on its own, where its imports cannot be
+resolved, and every generated type would silently become `any`. Compile the
+generated TypeScript with your project instead.
 
 `import_extension` follows the standard protoplugin option, matching
 `protoc-gen-es`: the default emits extensionless relative imports. Node ESM
@@ -107,7 +113,8 @@ Scalar fields (including `optional` and 64-bit-as-`bigint`), messages
 fields, plus the common protobuf well-known types used by service APIs:
 timestamps, durations, wrapper values, `Any`, `Struct`, `Value`, `ListValue`,
 and `FieldMask`. Codegen fails fast for import cycles, unsupported well-known
-types, and proto2 required/default behavior — see
+types, proto2 required/default behavior, and message, enum or service names
+that are reserved words — see
 [current limitations](https://github.com/bastikohn/effect-grpc/blob/main/docs/users/limitations.md).
 
 ## Documentation

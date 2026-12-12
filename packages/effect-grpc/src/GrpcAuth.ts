@@ -88,11 +88,12 @@ export const layerRefreshingToken = <E, R, E2, R2>(
       const refreshOnce = Ref.get(ref).pipe(
         Effect.flatMap(options.refresh),
         Effect.flatMap((token) => Ref.set(ref, token)),
-        Effect.tapError((error) =>
-          Effect.logWarning("bearer token refresh failed", error),
-        ),
-        // Never let a failed cycle kill the daemon; try again next interval.
-        Effect.ignore,
+        // Never let a failed cycle — a defect included — kill the daemon;
+        // try again next interval.
+        Effect.ignoreCause({
+          log: "Warn",
+          message: "bearer token refresh failed",
+        }),
       );
       // `Schedule.spaced` waits the interval after each cycle completes, so
       // a slow refresh never overlaps the following one. The first cycle

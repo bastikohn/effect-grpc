@@ -1,4 +1,14 @@
-import { Context, Deferred, Effect, Exit, Layer, Stream } from "effect";
+import {
+  Cause,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Scope,
+  Stream,
+} from "effect";
 import { describe, expect, it } from "vitest";
 
 import * as GrpcNodeClient from "../src/GrpcNodeClient.js";
@@ -315,5 +325,69 @@ describe("GrpcNodeServer.make", () => {
 
     expect(result).toEqual({ response: "live", duringCall: ["acquire"] });
     expect(events).toEqual(["acquire", "release"]);
+  });
+
+  it("releases the server when startup is interrupted", async () => {
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* GrpcNodeServer.make({
+          host: "127.0.0.1",
+          port: 0,
+          services: [testHandlers({})],
+        }).pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
+        yield* Fiber.interrupt(fiber);
+        return yield* Fiber.await(fiber);
+      }),
+    );
+
+    expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(
+      true,
+    );
+  });
+
+  it("ends calls still open when the shutdown timeout passes", async () => {
+    const callFailed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const finalized = yield* Deferred.make<void>();
+        const scope = yield* Scope.make();
+        const { port } = yield* GrpcNodeServer.make({
+          host: "127.0.0.1",
+          port: 0,
+          shutdownTimeoutMs: 50,
+          services: [
+            testHandlers({
+              watch: () =>
+                Stream.unwrap(
+                  Effect.as(Deferred.succeed(started, undefined), Stream.never),
+                ).pipe(Stream.ensuring(Deferred.succeed(finalized, undefined))),
+            }),
+          ],
+        }).pipe(Scope.provide(scope));
+        const call = yield* TestClient.use((client) =>
+          Stream.runDrain(client.watch("x")),
+        ).pipe(
+          Effect.provide(
+            TestClient.layer.pipe(
+              Layer.provide(
+                GrpcNodeClient.layerProtocol({
+                  baseUrl: `http://127.0.0.1:${port}`,
+                }),
+              ),
+            ),
+          ),
+          Effect.exit,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(started);
+
+        yield* Scope.close(scope, Exit.void);
+        const exit = yield* Fiber.join(call).pipe(Effect.timeout("2 seconds"));
+        yield* Deferred.await(finalized).pipe(Effect.timeout("2 seconds"));
+        return Exit.isFailure(exit);
+      }),
+    );
+
+    expect(callFailed).toBe(true);
   });
 });

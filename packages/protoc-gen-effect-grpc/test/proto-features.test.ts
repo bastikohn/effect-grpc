@@ -227,7 +227,7 @@ describe("proto feature fixtures", () => {
     ]);
     stage(generateProtoFeature("maps"), [
       'import { MapValues } from "./maps_effect_grpc.js";',
-      'const value: MapValues = { labels: { env: "test" }, counts: { seen: 1 }, users: { one: { id: "1" } } };',
+      'const value: MapValues = { labels: { env: "test" }, counts: { seen: 1 }, users: { one: { id: "1" } }, switches: { true: "on" } };',
       encodes("MapValues", "value"),
     ]);
     stage(generateProtoFeature("oneofs"), [
@@ -410,6 +410,18 @@ describe("proto feature fixtures", () => {
     expect(codec.roundTrip(value)).toEqual(value);
     expect(() => codec.encode({ ...value, count: -1n })).toThrow();
     expect(() => codec.decode({ ...value, count: -1n })).toThrow();
+    // A JS_STRING field holds a decimal integer, unsigned ones no sign.
+    expect(codec.decode(value)).toEqual(value);
+    for (const invalid of [
+      { textId: "abc" },
+      { textId: "1.5" },
+      { textDeltas: ["1e3"] },
+      { textCount: "-1" },
+      { textChoice: { case: "textHash", value: "-9" } },
+    ]) {
+      expect(() => codec.encode({ ...value, ...invalid })).toThrow();
+      expect(() => codec.decode({ ...value, ...invalid })).toThrow();
+    }
     // `jstype = JS_STRING` fields are strings, "0" when unset.
     expect(codec.decode(codec.message())).toEqual({
       id: 0n,
@@ -605,7 +617,7 @@ describe("proto feature fixtures", () => {
     });
   });
 
-  it("round-trips string-key map fields", async () => {
+  it("round-trips string-key and bool-key map fields", async () => {
     const codec = await methodCodec(
       generateProtoFeature("maps"),
       "MapFeature",
@@ -617,13 +629,22 @@ describe("proto feature fixtures", () => {
       labels: {},
       counts: {},
       users: {},
+      switches: {},
     });
     const value = {
       labels: { env: "test" },
       counts: { seen: 1 },
       users: { one: { id: "1" } },
+      switches: { true: "on" },
     };
     expect(codec.roundTrip(value)).toEqual(value);
+    const both = { ...value, switches: { true: "on", false: "off" } };
+    expect(codec.roundTrip(both)).toEqual(both);
+    // protobuf-es would write any key but "false" as `true`.
+    for (const switches of [{ maybe: "on" }, { true: "on", "0": "off" }]) {
+      expect(() => codec.encode({ ...value, switches })).toThrow();
+      expect(() => codec.decode({ ...value, switches })).toThrow();
+    }
   });
 
   it("round-trips oneof fields", async () => {

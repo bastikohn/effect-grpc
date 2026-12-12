@@ -410,15 +410,16 @@ describe("plugin fixture", () => {
       );
     }
 
-    expectUnsupportedField(
-      [
-        field("id", 1, FieldDescriptorProto_Type.STRING, {
-          defaultValue: "demo",
-        }),
-      ],
-      "proto2 default field demo.v1.GetUserRequest.id",
-      { syntax: "proto2" },
-    );
+    for (const [type, typeName, defaultValue] of [
+      [FieldDescriptorProto_Type.STRING, "", "demo"],
+      [FieldDescriptorProto_Type.ENUM, ".demo.v1.Kind", "KIND_UNSPECIFIED"],
+    ] as const) {
+      expectUnsupportedField(
+        [field("id", 1, type, { typeName, defaultValue })],
+        "proto2 default field demo.v1.GetUserRequest.id",
+        { syntax: "proto2", enumType: [kindEnum] },
+      );
+    }
   });
 });
 
@@ -433,6 +434,31 @@ describe("name collisions", () => {
         }),
       ),
     ).toThrow("the generated name UserServiceClient is declared twice");
+  });
+
+  it("fails fast for names that are reserved words", () => {
+    for (const name of ["eval", "default", "undefined"]) {
+      expect(() =>
+        plugin.run(
+          fixtureRequest(undefined, {
+            extraMessages: [create(DescriptorProtoSchema, { name })],
+          }),
+        ),
+      ).toThrow(`the generated name ${name} is a reserved word`);
+    }
+    expect(() =>
+      plugin.run(fixtureRequest(undefined, { serviceName: "delete" })),
+    ).toThrow("the generated name delete is a reserved word");
+  });
+});
+
+describe("plugin options", () => {
+  it("fails fast for any target but ts", () => {
+    for (const parameter of ["", "target=js+dts", "target=ts+dts"]) {
+      expect(() =>
+        plugin.run(fixtureRequest(undefined, { parameter })),
+      ).toThrow("pass target=ts");
+    }
   });
 });
 

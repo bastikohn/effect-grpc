@@ -13,7 +13,7 @@ server handlers. No runtime `.proto` loading.
 ## Install
 
 ```sh
-pnpm add @effect-grpc/effect-grpc @bufbuild/protobuf @connectrpc/connect @connectrpc/connect-node effect
+pnpm add @effect-grpc/effect-grpc@next @bufbuild/protobuf @connectrpc/connect @connectrpc/connect-node effect
 ```
 
 `@bufbuild/protobuf`, `@connectrpc/connect`, and `effect` are peer

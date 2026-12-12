@@ -94,14 +94,25 @@ const fieldSchema = (
         valueSchema(field.item, messageName, recursiveEdges),
         ")",
       ];
-    case "map":
-      return [
+    case "map": {
+      const record: Printable = [
         S(".Record("),
         mapKeySchema(field.key.type),
         ", ",
         valueSchema(field.value, messageName, recursiveEdges),
         ")",
       ];
+      // protobuf-es writes every bool key but "false" as `true`. A narrower
+      // key schema would silently drop other keys, so the record refuses them.
+      return field.key.type === "boolean"
+        ? [
+            record,
+            ".check(",
+            S(".isPropertyNames("),
+            S('.Literals(["true", "false"])))'),
+          ]
+        : record;
+    }
     case "oneof":
       return [
         S(".Union(["),
@@ -181,6 +192,7 @@ const mapKeySchema = (
     case "number":
       return S(".Number");
     case "string":
+    case "boolean":
       return S(".String");
   }
 };
@@ -199,6 +211,13 @@ const scalarSchema = (type: ScalarKind, unsigned?: boolean): Printable => {
       return unsigned
         ? [S(".BigInt.check("), S(".isGreaterThanOrEqualToBigInt(0n))")]
         : S(".BigInt");
+    // protobuf-es's own int64 string check: anything else fails inside the
+    // serializer, past the codec.
+    case "decimal":
+      return [
+        S(".String.check("),
+        S(`.isPattern(/^${unsigned ? "" : "-?"}[0-9]+$/))`),
+      ];
   }
 };
 

@@ -27,6 +27,13 @@ one transport:
   the returned `Effect`/`Stream` fails with the original error.
 - When the request stream completes, the call half-closes; for bidi methods
   responses continue until the server ends the stream.
+- A server cannot always tell a cancelled request stream from a finished one.
+  A Node client that cancels (interruption, a timeout, a failed request
+  stream) ends its request stream just before resetting the call, so a
+  handler can see the requests end cleanly and complete with what arrived.
+  Do not treat the end of a request stream as the client's commit: for work
+  that must not run on partial input, have the client send an explicit final
+  message.
 - Streamed messages are decoded and encoded per message with the generated
   schemas, matching the validation unary payloads get. Very hot streams pay
   that per-message cost.
@@ -41,7 +48,8 @@ The generator currently supports:
 
 - singular, `optional`, and repeated proto3 scalar fields (all scalar types)
 - 64-bit integer scalar fields as `bigint`, or as their decimal `string` when
-  declared with `[jstype = JS_STRING]`
+  declared with `[jstype = JS_STRING]` (the string must be a decimal integer,
+  without a sign for unsigned types)
 - singular and repeated message fields, including nested messages and messages
   imported from other files and other protobuf packages
 - singular, `optional`, repeated, nested, and imported enum fields as numeric
@@ -57,7 +65,8 @@ The generator currently supports:
 - `google.protobuf.Empty` as an empty object
 - map fields with scalar, message, enum, or supported well-known values
 - 32-bit integer map keys as number-keyed records; string, bool, and 64-bit
-  integer map keys follow protobuf-es and use string-keyed records
+  integer map keys follow protobuf-es and use string-keyed records (bool keys
+  are the strings `"true"` and `"false"`)
 - scalar, message, enum, and supported well-known `oneof` fields (including
   nested and imported messages)
 - method input and output messages defined in other files and packages
@@ -74,6 +83,8 @@ codec directly (`GrpcSchema.Timestamp`), so no schema is generated for it.
 Each message is generated as an opaque struct: a class that is both the schema
 and the name of its decoded type. It is a type-level wrapper only — decoded
 values are plain objects, and plain object literals are assignable to it.
+Write messages as object literals; the classes are not meant to be called
+with `new`.
 
 Message fields are generated as optional because protobuf message fields can be
 absent on the wire. Explicit-presence (`optional`) scalar and enum fields are
@@ -86,6 +97,9 @@ absent wire values decode to `[]`. Map fields normalize absent wire values to
 Enum schemas pass through numeric values for protobuf forward
 compatibility, including unknown enum numbers.
 
+proto2 `extend` declarations and extension fields are ignored: no code is
+generated for them, and extension data is dropped on decode.
+
 `Timestamp` conversion uses JavaScript `Date`, so nanos are truncated to
 millisecond precision. `Duration` conversion uses Effect `Duration.Duration`.
 
@@ -94,6 +108,9 @@ The generator deliberately fails fast for:
 - import cycles
 - well-known protobuf types outside the supported set above
 - proto2 required fields (of any type) and default values
+- message, enum, and service names that are JavaScript or TypeScript reserved
+  words (`default`, `eval`, `undefined`, ...)
+- any plugin `target` other than `ts`
 
 Generated and built-in client errors are `GrpcStatusError` instances. Match
 gRPC status failures by their `_tag` (`"GrpcStatusError"`), for example with

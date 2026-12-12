@@ -5,7 +5,7 @@
   "type": "module",
   "packageManager": "pnpm@11.15.0",
   "engines": {
-    "node": ">=22",
+    "node": ">=22.19.0",
     "pnpm": ">=11.5"
   },
   "scripts": {
@@ -27,11 +27,6 @@
     "test:unit": "vp run --filter='@effect-grpc/*' --concurrency-limit 1 test",
     "typecheck": "vp run --filter='@effect-grpc/*' typecheck",
     "fix": "vp fmt && vp lint --fix"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
   },
   "devDependencies": {
     "@bufbuild/buf": "^1.60.0",

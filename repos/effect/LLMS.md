@@ -302,7 +302,7 @@ Use it when your Effect programs need testable current time, safe parsing, stabl
 
 Effect has built-in support for structured logging, distributed tracing, and
 metrics. For exporting telemetry, use the lightweight Otlp modules from
-`effect/unstable/observability` in new projects, or use
+`effect/observability` in new projects, or use
 `@effect/opentelemetry` NodeSdk when integrating with an existing OpenTelemetry
 setup.
 
@@ -344,7 +344,7 @@ if (Predicate.isObject(thing)) {
 
 ## Working with SQL databases
 
-Use the `effect/unstable/sql` modules together with a driver package such as
+Use the `effect/sql` modules together with a driver package such as
 `@effect/sql-sqlite-node` to access SQL databases. Define domain models with
 `Model.Class` to derive schemas for the database and JSON boundaries, run
 migrations, and write type-safe queries.
@@ -370,15 +370,39 @@ Build http clients with the `HttpClient` module.
   Test handlers through an in-memory typed client with `HttpApiTest`, without
   starting an HTTP server or touching a real database.
 
+## Typed GraphQL clients with `effect/graphql`
+
+Use the `effect/graphql` modules to call GraphQL APIs with typed
+operations. Run `graphqlgen` from `@effect/graphql-generator` to generate
+operations from `.graphql` documents, then build a client with
+`GraphQLClient.make` and provide a transport from `GraphQLProtocol`.
+
+- **[Getting started with GraphQL clients](./ai-docs/src/52_graphql/10_basics.ts)**:
+  Define a query, build a typed client service over HTTP with an auth
+  middleware, and page through a cursor connection.
+- **[Testing code that uses a GraphQL client](./ai-docs/src/52_graphql/20_testing.ts)**:
+  Replace a client service with `GraphQLClient.layerTest`, answering each
+  operation from a handler instead of a server.
+- **[Batching lookups with GraphQLResolver](./ai-docs/src/52_graphql/30_batching.ts)**:
+  Collect concurrent lookups by id into one `nodes(ids:)` request with
+  `GraphQLResolver`, instead of one request per id.
+- **[Batching single-item lookups with aliases](./ai-docs/src/52_graphql/40_aliased-batching.ts)**:
+  When an API has no field that takes a list of keys, `GraphQLResolver.aliased`
+  repeats a generated operation under aliases, so concurrent lookups share one
+  request and keep their generated types.
+- **[Handling GraphQL errors, retries and rate limits](./ai-docs/src/52_graphql/50_errors-and-retries.ts)**:
+  Read rate-limit headers in a middleware, tell GraphQL errors apart by their
+  fields, and retry timeouts and rate limits with `Effect.retry`.
+
 ## Working with child processes
 
-Use the `effect/unstable/process` modules to define child processes and run them with `ChildProcessSpawner`.
+Use the `effect/process` modules to define child processes and run them with `ChildProcessSpawner`.
 
 - **[Working with child processes](./ai-docs/src/60_child-process/10_working-with-child-processes.ts)**: This example shows how to collect process output, compose pipelines, and stream long-running command output.
 
 ## Building CLI applications
 
-Use the "effect/unstable/cli" modules to build CLI applications. These modules
+Use the "effect/cli" modules to build CLI applications. These modules
 provide utilities for parsing command-line arguments, handling user input, and
 managing the flow of a CLI application.
 
@@ -408,3 +432,27 @@ The cluster modules let you model stateful services as entities and distribute
 them across multiple machines.
 
 - **[Defining cluster entities](./ai-docs/src/80_cluster/10_entities.ts)**: Define distributed entity RPCs and run them in a cluster.
+
+## Building user interfaces with `effect/ui`
+
+`effect/ui` is a frontend framework built on Effect. A component is Schemas
+for its props, Model, messages and events, plus pure `init`, `update` and
+`view` functions. Side effects are Commands, Subscriptions and mounts that
+the runtime runs, data comes from queries, and an app is wired together with
+Layers. Every `effect/ui` module is marked `@stability experimental`.
+
+Each topic below has its own guide, a markdown file that links to its
+examples. Read the basics guide first, then the guide for the task at hand.
+
+- **[Effect UI components: the basics](./ai-docs/src/90_ui/01_basics/LLMS.md)**: Imports and setup, the shape of a component, naming, Model updates, Commands and view functions.
+- **[Composing Effect UI components](./ai-docs/src/90_ui/02_composition/LLMS.md)**: Children and their events, providing Layers, slots, bound children, code splitting and project structure.
+- **[Headless Effect UI components](./ai-docs/src/90_ui/03_headless/LLMS.md)**: Components that own behaviour and ARIA but no markup, and how to draw and compose them.
+- **[Loading data in Effect UI components](./ai-docs/src/90_ui/04_data/LLMS.md)**: Queries, list-to-detail previews, stream queries and optimistic writes.
+- **[Owning and sharing state in Effect UI](./ai-docs/src/90_ui/05_state/LLMS.md)**: Props or the Model, state shared with descendants or the whole app, Atoms, and what Back and forward restore.
+- **[Forms and files in Effect UI](./ai-docs/src/90_ui/06_forms/LLMS.md)**: Validation, server checks, secret fields, and reading and downloading files.
+- **[Browser APIs in Effect UI](./ai-docs/src/90_ui/07_browser/LLMS.md)**: Mounts for third-party widgets, page-wide keys, canvas, SVG and web components.
+- **[Routing in Effect UI apps](./ai-docs/src/90_ui/08_routing/LLMS.md)**: Typed routes, the document head, search state in the URL and view transitions.
+- **[Server rendering Effect UI apps](./ai-docs/src/90_ui/09_server/LLMS.md)**: Server rendering, hydration and Markdown pages with component islands.
+- **[Testing Effect UI components](./ai-docs/src/90_ui/10_testing/LLMS.md)**: Stories for `update`, Scenes for the view, Plays for the mounted tree, and whole-app tests.
+- **[Using the Effect UI kit](./ai-docs/src/90_ui/11_kit/LLMS.md)**: Unstyled, accessible components such as `Dialog`, `Select` and `Field`, and how to style them.
+- **[Other Effect UI hosts and devtools](./ai-docs/src/90_ui/12_hosts/LLMS.md)**: The terminal, native and devtools packages, and sharing one component's logic across hosts.

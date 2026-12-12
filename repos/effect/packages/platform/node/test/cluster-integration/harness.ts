@@ -1,7 +1,7 @@
 import { NodeClusterSocket, NodeCrypto, NodeSocket, NodeSocketServer } from "@effect/platform-node"
 import { MysqlClient } from "@effect/sql-mysql2"
 import { PgClient } from "@effect/sql-pg"
-import { Clock, Context, Duration, Effect, Exit, Latch, Layer, Option, Redacted, Scope } from "effect"
+import { Clock, type Config, Context, Duration, Effect, Exit, Latch, Layer, Option, Redacted, Scope } from "effect"
 import {
   ClusterWorkflowEngine,
   type Entity,
@@ -18,13 +18,13 @@ import {
   SocketRunner,
   SqlMessageStorage,
   SqlRunnerStorage
-} from "effect/unstable/cluster"
-import type { Rpc } from "effect/unstable/rpc"
-import { RpcClient, RpcSerialization } from "effect/unstable/rpc"
-import * as Socket from "effect/unstable/socket/Socket"
-import * as SocketServer from "effect/unstable/socket/SocketServer"
-import { SqlClient, type SqlConnection, SqlError } from "effect/unstable/sql"
-import { WorkflowEngine } from "effect/unstable/workflow"
+} from "effect/cluster"
+import type { Rpc } from "effect/rpc"
+import { RpcClient, RpcSerialization } from "effect/rpc"
+import * as Socket from "effect/socket/Socket"
+import * as SocketServer from "effect/socket/SocketServer"
+import { SqlClient, type SqlConnection, SqlError } from "effect/sql"
+import { WorkflowEngine } from "effect/workflow"
 import * as Net from "node:net"
 import { inject } from "vitest"
 
@@ -40,6 +40,25 @@ export interface ClusterRunner {
   readonly sharding: Sharding.Sharding["Service"]
   readonly state: () => "frozen" | "killed" | "running" | "stopped"
 }
+
+/** A raw TCP caller whose transport can close without a Sharding retry. */
+export const makeRawRunnerClient = Effect.fnUntraced(function*(runner: ClusterRunner) {
+  const serialization = yield* RpcSerialization.RpcSerialization.pipe(
+    Effect.provide(RpcSerialization.layerSchemaBinary())
+  )
+  const transport = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
+  const socket = yield* NodeSocket.makeNet({ host: runner.address.host, port: runner.address.port })
+  const protocol = yield* RpcClient.makeProtocolSocket().pipe(
+    Effect.provideService(Socket.Socket, socket),
+    Effect.provideService(RpcSerialization.RpcSerialization, serialization),
+    Scope.provide(transport)
+  )
+  const client = yield* RpcClient.make(Runners.Rpcs).pipe(
+    Effect.provideService(RpcClient.Protocol, protocol),
+    Scope.provide(transport)
+  )
+  return { client, codecFor: serialization.codecFor, disconnect: Scope.close(transport, Exit.void) }
+})
 
 export interface MessageCounts {
   readonly failed: number
@@ -106,6 +125,11 @@ interface RegistrationRow {
 interface MessageRow {
   readonly processed: boolean | number
   readonly reply_payload: string | Record<string, unknown> | null
+}
+
+interface SettingRow {
+  readonly name: string
+  readonly value: string
 }
 
 interface RunnerEntry extends ClusterRunner {
@@ -219,6 +243,7 @@ const makeRunnerStorageController = (storage: RunnerStorage.RunnerStorage["Servi
   const refreshPaused = Latch.makeUnsafe()
   const syncPaused = Latch.makeUnsafe()
   let mode: "frozen" | "killed" | "running" = "running"
+  let heldShard: string | undefined
   let lastRunners: Array<readonly [RunnerModel.Runner, boolean]> = []
 
   const waitWhileFrozen = <A, E>(
@@ -245,6 +270,10 @@ const makeRunnerStorageController = (storage: RunnerStorage.RunnerStorage["Servi
     ),
     refresh: (address, shardIds) => {
       const shards = Array.from(shardIds)
+      if (shards.length === 1 && shards[0].toString() === heldShard) {
+        heldShard = undefined
+        return Effect.never
+      }
       return waitWhileFrozen(refreshPaused, storage.refresh(address, shards), () => shards)
     },
     release: (address, shardId) => mode === "killed" ? Effect.void : storage.release(address, shardId),
@@ -258,6 +287,10 @@ const makeRunnerStorageController = (storage: RunnerStorage.RunnerStorage["Servi
       mode = "frozen"
       gate.closeUnsafe()
     }).pipe(Effect.andThen(Effect.all([refreshPaused.await, syncPaused.await], { discard: true }))),
+    holdShardLockCheck: (shardId: ShardId.ShardId) =>
+      Effect.sync(() => {
+        heldShard = shardId.toString()
+      }),
     kill: Effect.sync(() => {
       mode = "killed"
       gate.openUnsafe()
@@ -409,13 +442,14 @@ export const make = Effect.fnUntraced(function*(options: MakeOptions) {
     shardLockDisableAdvisory: options.lockMode === "row"
   }
   const databases = inject("clusterDatabases")
-  const databaseLayer = options.backend === "pg"
-    ? PgClient.layer({ url: Redacted.make(databases.pg), maxConnections: 32 })
-    : MysqlClient.layer({ url: Redacted.make(databases.mysql), maxConnections: 32 })
+  const databaseLayer: Layer.Layer<SqlClient.SqlClient, Config.ConfigError | SqlError.SqlError> =
+    options.backend === "pg"
+      ? PgClient.layer({ url: Redacted.make(databases.pg), maxConnections: 32 })
+      : MysqlClient.layer({ url: Redacted.make(databases.mysql), maxConnections: 32 })
   const database = yield* Layer.buildWithScope(databaseLayer, parentScope)
   const sql = Context.get(database, SqlClient.SqlClient).withoutTransforms()
   const messageStorage = yield* SqlMessageStorage.layerWith({ prefix }).pipe(
-    Layer.provide(NodeCrypto.layer),
+    Layer.provide(NodeCrypto.layerDigest),
     Layer.provide(ShardingConfig.layer(config)),
     Layer.buildWithScope(parentScope),
     Effect.provide(database)
@@ -552,6 +586,24 @@ export const make = Effect.fnUntraced(function*(options: MakeOptions) {
     return sql`INSERT INTO ${messages} ${sql.insert({ ...row })}`.unprepared.pipe(Effect.asVoid)
   }
 
+  // The database settings that decide whether a commit waits for the disk.
+  const diskSyncSettings = Effect.fnUntraced(function*() {
+    const rows = yield* (options.backend === "pg"
+      ? sql<SettingRow>`SELECT name, setting AS value FROM pg_settings WHERE name = 'fsync'`
+      : sql<SettingRow>`
+        SELECT variable_name AS name, variable_value AS value
+        FROM performance_schema.global_variables
+        WHERE variable_name IN ('innodb_flush_log_at_trx_commit', 'sync_binlog')
+      `)
+    return Object.fromEntries(rows.map((row) => [row.name, row.value]))
+  })
+
+  // Hangs the runner's next refresh of only this shard, which is how a
+  // persisted reply confirms its lock. A periodic refresh matches too when
+  // the runner owns no other shard.
+  const holdShardLockCheck = (runner: ClusterRunner, shardId: ShardId.ShardId) =>
+    entryFor(runner).controller.holdShardLockCheck(shardId)
+
   const assignmentMap = () => {
     const assignments: Record<string, ReadonlyArray<string>> = {}
     const groups = config.availableShardGroups ?? ShardingConfig.defaults.availableShardGroups
@@ -682,10 +734,12 @@ export const make = Effect.fnUntraced(function*(options: MakeOptions) {
     clientSharding,
     cutSocket,
     diagnostics,
+    diskSyncSettings,
     failedMessageCount: Effect.map(messageCounts(), (counts) => counts.failed),
     faultLock,
     freeze,
     getClient,
+    holdShardLockCheck,
     insertMessage,
     kill,
     lockMode: options.lockMode ?? "advisory",

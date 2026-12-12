@@ -1,14 +1,12 @@
-import * as Effect from "../../Effect.ts"
-import * as Option from "../../Option.ts"
-import { pipeArguments } from "../../Pipeable.ts"
-import * as Random from "../../Random.ts"
-import type * as Result from "../../Result.ts"
-import * as Scheduler from "../../Scheduler.ts"
-import type * as Schema from "../../Schema.ts"
 import type {
   Arbitrary,
+  ArrayOptions,
   CheckOptions,
   CheckResult,
+  Exhausted,
+  GenerationDiagnostic,
+  GlobalOptions,
+  Passed,
   PropertyError,
   PropertyFailure,
   Replay,
@@ -16,14 +14,32 @@ import type {
   SampleError,
   SampleOptions,
   SchemaOptions
-} from "../../unstable/arbitrary/Arbitrary.ts"
+} from "../../Arbitrary.ts"
+import * as Effect from "../../Effect.ts"
+import * as Fiber from "../../Fiber.ts"
+import * as Option from "../../Option.ts"
+import { pipeArguments } from "../../Pipeable.ts"
+import * as Queue from "../../Queue.ts"
+import * as Random from "../../Random.ts"
+import type * as Result from "../../Result.ts"
+import * as Scheduler from "../../Scheduler.ts"
+import type * as Schema from "../../Schema.ts"
+import * as Scope from "../../Scope.ts"
+import * as Semaphore from "../../Semaphore.ts"
 import { done } from "../core.ts"
 import * as InternalRecord from "../record.ts"
+import * as Arrays from "./array.ts"
 import * as Model from "./model.ts"
 import * as Compiler from "./schema.ts"
 
 /** @internal */
 export const TypeId = "~effect/arbitrary/Arbitrary"
+
+let globalOptions: GlobalOptions = {}
+
+export const configureGlobal = (options: GlobalOptions) => {
+  globalOptions = { check: { ...options.check }, sample: { ...options.sample } }
+}
 
 type FailureTag = PropertyFailure<unknown>["_tag"]
 
@@ -172,17 +188,20 @@ function makeAttemptRandom(seed: SeedState, attempt: number): Model.GenerationRa
   return makeGenerationRandom(state0, state1, state2, state3)
 }
 
-const generateAttemptRaw = <A>(
+const generateAttempt = <A>(
   generator: Model.Generator<A>,
   seed: SeedState,
   attempt: number,
   size: number,
-  shrinks: boolean
+  shrinks: boolean,
+  diagnostics?: Array<GenerationDiagnostic>
 ): Model.Generation<A> => {
   const biasFactor = 2 + Math.floor(Math.log10(attempt + 1))
   return generator.generate({
     size,
     shrinks,
+    diagnostics,
+    diagnosticPath: [],
     // This is fast-check v4.9.0's run-dependent numeric bias schedule (MIT). It makes short checks edge-heavy while
     // progressively dedicating more attempts to the complete domain, without becoming part of the public API.
     // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/check/property/IRawProperty.ts#L92-L95
@@ -192,15 +211,6 @@ const generateAttemptRaw = <A>(
     budget: { remaining: generator.minCost + size }
   })
 }
-
-const generateAttempt = <A>(
-  generator: Model.Generator<A>,
-  seed: SeedState,
-  attempt: number,
-  size: number,
-  shrinks: boolean
-): Effect.Effect<Model.Attempt<A>> =>
-  Model.toEffectGeneration(generateAttemptRaw(generator, seed, attempt, size, shrinks))
 
 const resolveMasterSeed = (seed: string | number | undefined): Effect.Effect<string | number> =>
   seed === undefined ? Random.nextInt : Effect.succeed(seed)
@@ -278,12 +288,51 @@ export function filterMap<A, B, X>(
 }
 
 /** @internal */
+export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<Array<A>> {
+  const minimum = options?.minLength ?? 0
+  const maximum = options?.maxLength ?? 0xffffffff
+  if (
+    !Number.isInteger(minimum) || minimum < 0 || minimum > 0xffffffff ||
+    !Number.isInteger(maximum) || maximum < minimum || maximum > 0xffffffff
+  ) {
+    throw new RangeError("Arbitrary.array: expected 0 <= minLength <= maxLength <= 4294967295 with integer lengths")
+  }
+  const child = item.gen
+  const minCost = minimum === 0 ? 0 : minimum * child.minCost
+  return make(Model.makeGenerator(minCost, (state) => {
+    const upper = Math.min(
+      maximum,
+      Math.max(minimum, state.size),
+      child.minCost > 0 ? Math.floor(state.budget.remaining / child.minCost) : maximum
+    )
+    if (upper < minimum) return Model.discarded
+    const length = Model.randomLength(state, minimum, upper)
+    const children = Array.from({ length }, () => child)
+    const order = length < 2 ? undefined : Model.shuffle(state, children.keys())
+    const itemState = state.size >= length ? state : { ...state, size: length }
+    return Model.mapComputation(
+      Model.generateProduct(children, itemState, order, length === 0 ? 0 : length * child.minCost),
+      (samples) =>
+        samples === undefined ? Model.discarded : Arrays.sample<A>(samples, {
+          fixedCount: 0,
+          optionalCount: 0,
+          repeatCount: length,
+          tailCount: 0,
+          minimum
+        }, state.shrinks)
+    )
+  }))
+}
+
+/** @internal */
 export function all(
-  input: Iterable<Arbitrary<any>> | Record<string, Arbitrary<any>>
+  input: Iterable<Arbitrary<any>> | Record<PropertyKey, Arbitrary<any>>
 ): Arbitrary<any> {
   const iterable = Symbol.iterator in input
-  const keys = iterable ? undefined : Object.keys(input)
-  const members = iterable ? Array.from(input as Iterable<Arbitrary<any>>) : keys!.map((key) => input[key])
+  const keys = iterable ? undefined : InternalRecord.ownEnumerableKeys(input)
+  const members = iterable
+    ? Array.from(input as Iterable<Arbitrary<any>>)
+    : keys!.map((key) => (input as Record<PropertyKey, Arbitrary<any>>)[key])
   const generators = members.map((member) => member.gen)
   let minCost = 0
   for (let index = 0; index < generators.length; index++) minCost += generators[index].minCost
@@ -316,10 +365,7 @@ function makeGenerationState(
   remaining: number
 ): Model.GenerationState {
   return {
-    size: state.size,
-    shrinks: state.shrinks,
-    biasFactor: state.biasFactor,
-    nullPrototype: state.nullPrototype,
+    ...state,
     random,
     budget: { remaining }
   }
@@ -337,11 +383,11 @@ function flatMapSourcePull<A, B>(
     Effect.suspend(() => {
       const current = stack[stack.length - 1]
       if (current === undefined) return done()
-      return Effect.matchEffect(current, {
-        onFailure: () => {
+      return Effect.matchCauseEffect(current, {
+        onFailure: Model.onTypedFailure(() => {
           stack.pop()
           return loop()
-        },
+        }),
         onSuccess: (sourceAttempt) => {
           if (sourceAttempt._tag === "Discarded") return Effect.succeed<Model.Attempt<B>>(sourceAttempt)
           const sourceSample = sourceAttempt
@@ -421,23 +467,32 @@ export function flatMap<A, B>(self: Arbitrary<A>, f: (value: A) => Arbitrary<B>)
 
 /** @internal */
 export const sampleEffect = Effect.fnUntraced(function*<A>(self: Arbitrary<A>, options?: SampleOptions) {
-  const count = natural(options?.count, 10, "count")
-  const size = natural(options?.size, 10, "size")
-  const maxDiscards = natural(options?.maxDiscards, Math.max(100, count * 10), "maxDiscards")
+  const defaults = globalOptions.sample
+  const count = natural(options?.count ?? defaults?.count, 10, "count")
+  const size = natural(options?.size ?? defaults?.size, 10, "size")
+  const maxDiscards = natural(options?.maxDiscards ?? defaults?.maxDiscards, Math.max(100, count * 10), "maxDiscards")
+  const seedOption = options?.seed ?? defaults?.seed
   const maxOpsBeforeYield = yield* Scheduler.MaxOpsBeforeYield
-  const seed = yield* resolveMasterSeed(options?.seed)
+  const seed = yield* resolveMasterSeed(seedOption)
   const seedState = hashSeed(seed)
   const values: Array<A> = []
+  const diagnostics: Array<GenerationDiagnostic> = []
   let discards = 0
   let attemptIndex = 0
   let attemptsSinceYield = 0
   while (values.length < count) {
-    const generated = generateAttemptRaw(self.gen, seedState, attemptIndex++, size, false)
+    const generated = generateAttempt(self.gen, seedState, attemptIndex++, size, false, diagnostics)
     const attempt = Model.isAttempt(generated) ? generated : yield* generated
     if (attempt._tag === "Generated") {
       values.push(attempt.value)
     } else if (++discards > maxDiscards) {
-      const error: SampleError = { _tag: "SampleError", generated: values.length, discards, seed }
+      const error: SampleError = {
+        _tag: "SampleError",
+        generated: values.length,
+        discards,
+        seed,
+        diagnostics: diagnostics.slice()
+      }
       return yield* Effect.fail(error)
     }
     if (++attemptsSinceYield >= maxOpsBeforeYield) {
@@ -457,14 +512,14 @@ const evaluateProperty = <A, E, R>(
 ): Effect.Effect<typeof passedProperty | PropertyFailure<E>, never, R> => {
   const output = property(value)
   if (!Effect.isEffect(output)) return Effect.succeed(output === true ? passedProperty : returnedFalse)
-  return Effect.matchEager(output, {
-    onFailure: (error): PropertyError<E> => ({ _tag: "PropertyError", error }),
-    onSuccess: (success) => success === true ? passedProperty : returnedFalse
+  return Effect.matchCauseEffectEager(output, {
+    onFailure: Model.onTypedFailure((error: E) => Effect.succeed<PropertyError<E>>({ _tag: "PropertyError", error })),
+    onSuccess: (success) => Effect.succeed(success === true ? passedProperty : returnedFalse)
   })
 }
 
 const pullNext = <A>(pull: Model.ShrinkPull<Model.Attempt<A>>): Effect.Effect<Model.Attempt<A> | undefined> =>
-  Effect.catch(pull, () => Effect.succeed(undefined))
+  Effect.catchCause(pull, Model.onTypedFailure(() => Effect.succeed(undefined)))
 
 const shrink = Effect.fnUntraced(function*<A, E, R>(
   initial: Model.Sample<A>,
@@ -534,6 +589,136 @@ const followReplay = Effect.fnUntraced(function*<A, E, R>(
   return { _tag: "Replayed", current, failure } as const
 })
 
+interface SearchOptions {
+  readonly runs: number
+  readonly size: number
+  readonly maxDiscards: number
+  readonly seed: string | number
+  readonly maxOpsBeforeYield: number
+}
+
+interface SearchCase<A> {
+  readonly sample: Model.Sample<A>
+  readonly attempt: number
+  readonly size: number
+  readonly runs: number
+  readonly discards: number
+}
+
+interface Found<A, E> extends SearchCase<A> {
+  readonly _tag: "Found"
+  readonly failure: PropertyFailure<E>
+}
+
+type SearchResult<A, E> = Passed | Exhausted | Found<A, E>
+
+const largerRetryInterval = 4
+
+// Both search strategies generate attempts in the same order, independently of property evaluation timing.
+const makeSearch = <A>(self: Arbitrary<A>, options: SearchOptions) => {
+  const seed = hashSeed(options.seed)
+  const lastRunIndex = options.runs - 1
+  const diagnostics: Array<GenerationDiagnostic> = []
+  let runs = 0
+  let discards = 0
+  let swapBackAt = -1
+  let smallestAcceptedSize = 0
+  return Effect.gen(function*(): Effect.fn.Return<SearchCase<A> | Exhausted> {
+    const scheduledSize = runs === lastRunIndex ? options.size : Math.round(runs * options.size / lastRunIndex)
+    let size = scheduledSize
+    let largerRetrySize = 1
+    while (true) {
+      let index = runs + discards
+      if (index === swapBackAt) {
+        // Use the displaced candidate even if an earlier attempt already succeeded.
+        index -= index % largerRetryInterval
+      } else if (runs === 0 && size > scheduledSize && index % largerRetryInterval === 0) {
+        // Give the larger size to a seeded candidate so it can also produce null-prototype objects.
+        index += mix32(seed.first ^ index) % largerRetryInterval
+        swapBackAt = index
+      }
+      const generated = generateAttempt(self.gen, seed, index, size, true, diagnostics)
+      const sample = Model.isAttempt(generated) ? generated : yield* generated
+      if (sample._tag === "Generated") {
+        if (runs === 0 || size < smallestAcceptedSize) smallestAcceptedSize = size
+        return { sample, attempt: index, size, runs: ++runs, discards }
+      }
+      if (++discards > options.maxDiscards) {
+        return { _tag: "Exhausted", runs, discards, seed: options.seed, diagnostics: diagnostics.slice() }
+      }
+      if (runs === 0 && scheduledSize < options.size && (discards === 2 || discards % largerRetryInterval === 0)) {
+        // Double at 4, 8, 16, ... discards and reuse that size on intervening larger retries.
+        if (discards === largerRetryInterval * largerRetrySize) largerRetrySize *= 2
+        size = Math.min(largerRetrySize, options.size)
+      } else {
+        size = Math.max(scheduledSize, smallestAcceptedSize)
+      }
+      if (options.maxOpsBeforeYield <= 1 || discards % options.maxOpsBeforeYield === 0) yield* Effect.yieldNow
+    }
+  })
+}
+
+const searchSequential = Effect.fnUntraced(function*<A, E, R>(
+  next: Effect.Effect<SearchCase<A> | Exhausted>,
+  property: (value: A) => boolean | Effect.Effect<boolean, E, R>,
+  runs: number
+): Effect.fn.Return<SearchResult<A, E>, never, R> {
+  while (true) {
+    const current = yield* next
+    if ("_tag" in current) return current
+    const outcome = yield* evaluateProperty(property, current.sample.value)
+    if (outcome._tag !== "Passed") return { ...current, _tag: "Found", failure: outcome }
+    if (current.runs === runs) return { _tag: "Passed", runs, discards: current.discards }
+  }
+})
+
+const searchConcurrent = Effect.fnUntraced(function*<A, E, R>(
+  next: Effect.Effect<SearchCase<A> | Exhausted>,
+  property: (value: A) => boolean | Effect.Effect<boolean, E, R>,
+  runs: number,
+  concurrency: number
+): Effect.fn.Return<SearchResult<A, E>, never, R> {
+  interface Pending extends SearchCase<A> {
+    readonly fiber: Fiber.Fiber<typeof passedProperty | PropertyFailure<E>>
+  }
+  const queue = yield* Queue.make<Pending | Exhausted>()
+  const window = yield* Semaphore.make(concurrency)
+  const scope = yield* Scope.make("parallel")
+  const produce = Effect.gen(function*() {
+    for (let index = 0; index < runs; index++) {
+      // Hold each permit until its result is consumed, bounding both work and buffered results.
+      yield* window.take(1)
+      const current = yield* next
+      if ("_tag" in current) {
+        yield* Queue.offer(queue, current)
+        return
+      }
+      const fiber = yield* Effect.forkIn(Effect.suspend(() => evaluateProperty(property, current.sample.value)), scope)
+      yield* Queue.offer(queue, { ...current, fiber })
+    }
+  }).pipe(
+    // Queue failure follows already queued cases, so speculative generation defects cannot overtake them.
+    Effect.catchCause((cause) => Queue.failCause(queue, cause)),
+    Effect.awaitAllChildren
+  )
+  return yield* Effect.acquireUseRelease(
+    Effect.forkIn(produce, scope),
+    () =>
+      Effect.gen(function*(): Effect.fn.Return<SearchResult<A, E>, never, R> {
+        while (true) {
+          const current = yield* Queue.take(queue)
+          if ("_tag" in current) return current
+          const outcome = yield* Fiber.join(current.fiber)
+          if (outcome._tag !== "Passed") return { ...current, _tag: "Found", failure: outcome }
+          if (current.runs === runs) return { _tag: "Passed", runs, discards: current.discards }
+          yield* window.release(1)
+        }
+      }),
+    // Generator and evaluation finalizers can depend on each other, so interrupt them independently before awaiting.
+    (_, exit) => Scope.close(scope, exit)
+  )
+})
+
 /** @internal */
 export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
   self: Arbitrary<A>,
@@ -543,7 +728,8 @@ export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
   const replay = options?.replay
   if (replay !== undefined) {
     const data = replayData(replay)
-    const attempt = yield* generateAttempt(self.gen, hashSeed(data.seed), data.attempt, data.size, true)
+    const generated = generateAttempt(self.gen, hashSeed(data.seed), data.attempt, data.size, true)
+    const attempt = Model.isAttempt(generated) ? generated : yield* generated
     if (attempt._tag === "Discarded") return { _tag: "ReplayMismatch", reason: "AttemptDiscarded" }
     const outcome = yield* evaluateProperty(property, attempt.value)
     if (outcome._tag === "Passed") return { _tag: "ReplayMismatch", reason: "PropertyPassed" }
@@ -562,47 +748,39 @@ export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
     }
   }
 
-  const runsTarget = positive(options?.runs, 100, "runs")
-  const size = natural(options?.size, 10, "size")
-  const maxDiscards = natural(options?.maxDiscards, Math.max(100, runsTarget * 10), "maxDiscards")
-  const maxShrinks = natural(options?.maxShrinks, 100, "maxShrinks")
+  const defaults = globalOptions.check
+  const runsTarget = positive(options?.runs ?? defaults?.runs, 100, "runs")
+  const concurrency = positive(options?.concurrency ?? defaults?.concurrency, 1, "concurrency")
+  const size = natural(options?.size ?? defaults?.size, 10, "size")
+  const maxDiscards = natural(
+    options?.maxDiscards ?? defaults?.maxDiscards,
+    Math.max(100, runsTarget * 10),
+    "maxDiscards"
+  )
+  const maxShrinks = natural(options?.maxShrinks ?? defaults?.maxShrinks, 100, "maxShrinks")
+  const seedOption = options?.seed ?? defaults?.seed
   const maxOpsBeforeYield = yield* Scheduler.MaxOpsBeforeYield
-  const seed = yield* resolveMasterSeed(options?.seed)
-  const seedState = hashSeed(seed)
-  let runs = 0
-  let discards = 0
-  let attemptIndex = 0
-  while (runs < runsTarget) {
-    const currentAttempt = attemptIndex++
-    const currentSize = runsTarget === 1 ? size : Math.round(runs * size / (runsTarget - 1))
-    const attempt = yield* generateAttempt(self.gen, seedState, currentAttempt, currentSize, true)
-    if (attempt._tag === "Discarded") {
-      if (++discards > maxDiscards) return { _tag: "Exhausted", runs, discards, seed }
-      if (maxOpsBeforeYield <= 1 || discards % maxOpsBeforeYield === 0) yield* Effect.yieldNow
-      continue
-    }
-    const outcome = yield* evaluateProperty(property, attempt.value)
-    if (outcome._tag === "Passed") {
-      runs++
-      continue
-    }
-    const minimized = yield* shrink(attempt, outcome, property, maxShrinks)
-    return {
-      _tag: "Falsified",
-      initialInput: attempt.value,
-      shrunkInput: minimized.current.value,
-      failure: minimized.failure,
-      runs: runs + 1,
-      discards,
-      shrinks: minimized.shrinks,
-      replay: makeReplay({
-        seed,
-        attempt: currentAttempt,
-        size: currentSize,
-        path: minimized.path,
-        failureTag: outcome._tag
-      })
-    }
+  const seed = yield* resolveMasterSeed(seedOption)
+  const next = makeSearch(self, { runs: runsTarget, size, maxDiscards, seed, maxOpsBeforeYield })
+  const result = yield* concurrency === 1
+    ? searchSequential(next, property, runsTarget)
+    : searchConcurrent(next, property, runsTarget, concurrency)
+  if (result._tag !== "Found") return result
+  const minimized = yield* shrink(result.sample, result.failure, property, maxShrinks)
+  return {
+    _tag: "Falsified",
+    initialInput: result.sample.value,
+    shrunkInput: minimized.current.value,
+    failure: minimized.failure,
+    runs: result.runs,
+    discards: result.discards,
+    shrinks: minimized.shrinks,
+    replay: makeReplay({
+      seed,
+      attempt: result.attempt,
+      size: result.size,
+      path: minimized.path,
+      failureTag: result.failure._tag
+    })
   }
-  return { _tag: "Passed", runs, discards }
 })

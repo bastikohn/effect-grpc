@@ -7,9 +7,9 @@
  * pools, pools that resize with a time-to-live policy, custom strategy pools,
  * per-item concurrency limits, and runtime state types used by pool strategies.
  *
+ * @stability stable
  * @since 2.0.0
  */
-import type * as Cause from "./Cause.ts"
 import { Clock } from "./Clock.ts"
 import * as Context from "./Context.ts"
 import * as Duration from "./Duration.ts"
@@ -19,11 +19,9 @@ import * as Fiber from "./Fiber.ts"
 import { constant, dual, identity } from "./Function.ts"
 import * as core from "./internal/core.ts"
 import * as internal from "./internal/effect.ts"
-import * as Iterable from "./Iterable.ts"
 import { type Pipeable, pipeArguments } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
 import * as Queue from "./Queue.ts"
-import { UnhandledLogLevel } from "./References.ts"
 import * as Scope from "./Scope.ts"
 import * as Semaphore from "./Semaphore.ts"
 
@@ -31,10 +29,29 @@ const TypeId = "~effect/Pool"
 
 const Acquire = Symbol()
 const AcquireContext = Symbol()
+const PoolClock = Symbol()
+const Failures = Symbol()
+const ResizePending = Symbol()
+const Acquiring = Symbol()
+const ReturnLease = Symbol()
 
 interface PoolImpl<A, E> extends Pool<A, E> {
   readonly [Acquire]: Effect.Effect<A, E, Scope.Scope>
   readonly [AcquireContext]: Context.Context<Scope.Scope>
+  readonly [PoolClock]: Clock
+  /** Counts failed acquisitions and resizes stopped after one. */
+  [Failures]: number
+  /** Whether a borrower forked a resize that has not read the target yet. */
+  [ResizePending]: boolean
+  [Acquiring]: number
+}
+
+interface PoolItemImpl<A, E> extends PoolItem<A, E> {
+  /**
+   * The finalizer of a lease. It returns the lease when called, while
+   * `release` returns it when its effect runs.
+   */
+  [ReturnLease]: () => Effect.Effect<void>
 }
 
 /**
@@ -53,6 +70,7 @@ interface PoolImpl<A, E> extends Pool<A, E> {
  * @see {@link get} for acquiring an item from a pool
  * @see {@link invalidate} for removing a broken item from the pool
  *
+ * @stability stable
  * @category models
  * @since 2.0.0
  */
@@ -79,6 +97,7 @@ export interface Pool<in out A, in out E = never> extends Pipeable {
  * @see {@link State} for mutable runtime state instead of static configuration
  * @see {@link Strategy} for the resizing and reclamation contract stored on the config
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -90,6 +109,32 @@ export interface Config<A, E> {
   readonly maxSize: number
   readonly strategy: Strategy<A, E>
   readonly targetUtilization: number
+}
+
+/**
+ * A point-in-time count of a pool's items and waiting borrowers.
+ *
+ * **Details**
+ *
+ * `idle` and `used` count acquired items, not borrowers, so an item shared by
+ * several borrowers counts once. `acquiring` counts acquisition effects that
+ * have started but not yet exited, including pre-warming and replacements,
+ * independently of whether any borrower is waiting. `pending` counts borrowers
+ * waiting for an item. `min` and `max` are the configured size bounds.
+ *
+ * @see {@link stats} for reading a snapshot
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.0.0
+ */
+export interface Stats {
+  readonly idle: number
+  readonly used: number
+  readonly acquiring: number
+  readonly pending: number
+  readonly min: number
+  readonly max: number
 }
 
 /**
@@ -111,6 +156,7 @@ export interface Config<A, E> {
  * @see {@link get} for acquiring items through the high-level API
  * @see {@link invalidate} for invalidating items through the high-level API
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -123,7 +169,7 @@ export interface State<A, E> {
   availableHead: PoolItem<A, E> | undefined
   availableTail: PoolItem<A, E> | undefined
   readonly invalidated: Set<PoolItem<A, E>>
-  readonly waiters: Set<() => void>
+  readonly waiters: Set<(failure?: Exit.Failure<A, E>) => void>
 }
 
 /**
@@ -138,12 +184,13 @@ export interface State<A, E> {
  * **Details**
  *
  * Each item stores the acquisition `Exit`, its finalizer, the current
- * reference count, and whether automatic reclaiming has been disabled because
- * the item was invalidated.
+ * reference count, when it last became idle, and whether automatic reclaiming
+ * has been disabled because the item was invalidated.
  *
  * @see {@link Strategy} for the custom strategy callbacks that receive and return pool items
  * @see {@link State} for the runtime sets that store active, available, and invalidated pool items
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -151,6 +198,8 @@ export interface PoolItem<A, E> {
   readonly exit: Exit.Exit<A, E>
   finalizer: Effect.Effect<void>
   refCount: number
+  /** Clock time at which the item was acquired or its last borrower released it. */
+  idleSince: number
   disableReclaim: boolean
   isAvailable: boolean
   availablePrevious: PoolItem<A, E> | undefined
@@ -175,6 +224,7 @@ export interface PoolItem<A, E> {
  *
  * @see {@link makeWithStrategy} for constructing a pool from a custom `Strategy`
  *
+ * @stability stable
  * @category models
  * @since 4.0.0
  */
@@ -196,6 +246,7 @@ export interface Strategy<A, E> {
  *
  * This predicate narrows the input to `Pool<unknown, unknown>`.
  *
+ * @stability stable
  * @category guards
  * @since 2.0.0
  */
@@ -226,6 +277,7 @@ export const isPool = (u: unknown): u is Pool<unknown, unknown> => hasProperty(u
  *
  * @see {@link makeWithTTL} for pools with min/max sizes and a TTL-based shrinking policy
  * @see {@link makeWithStrategy} for pools with a custom resizing and reclamation strategy
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -256,9 +308,12 @@ export const make = <A, E, R>(options: {
  * pool implementation. A value of `1` waits until existing items are fully
  * utilized before creating more items.
  *
- * `timeToLiveStrategy` controls when excess items expire: `"creation"` measures
- * from item creation, while `"usage"` measures from pool usage. The default is
- * `"usage"`.
+ * `timeToLiveStrategy` defaults to `"usage"`, which expires idle, unreserved
+ * excess items after `timeToLive` since their last borrower released them
+ * (or acquisition if never borrowed). Items that only become excess or
+ * unreserved after that deadline are retired within `timeToLive` of becoming
+ * eligible.
+ * `"creation"` measures from item creation instead.
  *
  * **Example** (Creating a connection pool)
  *
@@ -293,6 +348,7 @@ export const make = <A, E, R>(options: {
  * await Effect.runPromise(program) // => ["executed: select 1"]
  * ```
  *
+ * @stability stable
  * @category constructors
  * @since 2.0.0
  */
@@ -329,6 +385,7 @@ export const makeWithTTL = <A, E, R>(options: {
  * @see {@link makeWithTTL} for min/max pools that shrink excess items with a TTL policy
  * @see {@link Strategy} for the custom strategy contract consumed by this constructor
  *
+ * @stability stable
  * @category constructors
  * @since 4.0.0
  */
@@ -342,7 +399,8 @@ export const makeWithStrategy = <A, E, R>(options: {
 }): Effect.Effect<Pool<A, E>, never, Scope.Scope | R> =>
   Effect.uninterruptibleMask(Effect.fnUntraced(function*(restore) {
     const services = yield* Effect.context<R | Scope.Scope>()
-    const scope = Context.get(services, Scope.Scope)
+    // A child scope keeps the pool usable in later finalizers of the outer scope
+    const scope = Scope.forkUnsafe(Context.get(services, Scope.Scope))
     const acquire = Effect.updateContext(
       options.acquire,
       (input) => Context.merge(services, input)
@@ -373,6 +431,10 @@ export const makeWithStrategy = <A, E, R>(options: {
       [TypeId]: TypeId,
       [Acquire]: options.acquire as Effect.Effect<A, E, Scope.Scope>,
       [AcquireContext]: services as Context.Context<Scope.Scope>,
+      [PoolClock]: yield* Clock,
+      [Failures]: 0,
+      [ResizePending]: false,
+      [Acquiring]: 0,
       config,
       state,
       pipe() {
@@ -412,7 +474,6 @@ const shutdown = Effect.fnUntraced(function*<A, E>(self: Pool<A, E>) {
       yield* item.finalizer
     }
   }
-  yield* semaphore.releaseAll
   if (self.state.waiters.size > 0) {
     const waiters = Array.from(self.state.waiters)
     self.state.waiters.clear()
@@ -440,6 +501,7 @@ const shutdown = Effect.fnUntraced(function*<A, E>(self: Pool<A, E>) {
  *
  * @see {@link invalidate} for removing an unhealthy item from future reuse
  *
+ * @stability stable
  * @category getters
  * @since 2.0.0
  */
@@ -447,7 +509,7 @@ export const get = <A, E>(self: Pool<A, E>): Effect.Effect<A, E, Scope.Scope> =>
   core.withFiber((fiber) => {
     const state = self.state
     if (state.isShuttingDown) return internal.interrupt
-    if (state.availableHead !== undefined) {
+    if (state.waiters.size === 0 && state.availableHead?.exit._tag === "Success") {
       state.usage++
       if (self.config.isFixed || targetSize(self) <= activeSize(self)) {
         return leaseItem(self, state.availableHead, fiber)
@@ -482,6 +544,7 @@ export const get = <A, E>(self: Pool<A, E>): Effect.Effect<A, E, Scope.Scope> =>
  *
  * @see {@link get} for borrowing an item for the lifetime of a scope
  *
+ * @stability stable
  * @category combinators
  * @since 4.0.0
  */
@@ -497,35 +560,36 @@ export const use: {
   self: Pool<A, E>,
   f: (item: A) => Effect.Effect<B, E2, R2>
 ): Effect.Effect<B, E | E2, R2> =>
-  internal.suspend(() => {
+  core.withFiber((fiber) => {
     const state = self.state
     if (state.isShuttingDown) return internal.interrupt
-    if (state.availableHead !== undefined) {
+    if (state.waiters.size === 0 && state.availableHead?.exit._tag === "Success") {
       state.usage++
       if (self.config.isFixed || targetSize(self) <= activeSize(self)) {
-        return useItem(self, state.availableHead, f)
+        return useItem(self, state.availableHead, f, fiber)
       }
       state.usage--
     }
-    return getSlowWith(self, (self, item, _fiber, restore) => useItem(self, item, f, restore))
+    return getSlowWith(self, (self, item, fiber, restore) => useItem(self, item, f, fiber, restore))
   }))
 
+// Count the lease and install its release in the same step.
 const useItem = <A, E, B, E2, R2>(
   self: Pool<A, E>,
   item: PoolItem<A, E>,
   f: (item: A) => Effect.Effect<B, E2, R2>,
+  fiber: Fiber.Fiber<unknown, unknown>,
   restore?: <AX, EX, RX>(effect: Effect.Effect<AX, EX, RX>) => Effect.Effect<AX, EX, RX>
 ): Effect.Effect<B, E | E2, R2> => {
-  if (!leaseItemBookkeeping(self, item)) {
-    return item.exit as Exit.Exit<never, E>
-  }
+  leaseItemBookkeeping(self, item)
+  internal.onExitUnsafe(fiber, (item as PoolItemImpl<A, E>)[ReturnLease])
   let body: Effect.Effect<B, E2, R2>
   try {
     body = f((item.exit as Exit.Success<A, E>).value)
   } catch (defect) {
-    return internal.flatMap(item.release(item.exit), () => core.exitDie(defect))
+    return core.exitDie(defect)
   }
-  return internal.onExitPrimitive(restore !== undefined ? restore(body) : body, item.release)
+  return restore !== undefined ? restore(body) : body
 }
 
 const getSlowWith = <A, E, X, R>(
@@ -540,12 +604,18 @@ const getSlowWith = <A, E, X, R>(
   internal.uninterruptibleMask((restore) => {
     const state = self.state
     state.usage++
+    const waiter = makeWaiter<A, E>()
     const wait: Effect.Effect<X, any, R> = internal.flatMap(
-      internal.onInterrupt(
-        restore(waitForItem(self)),
+      internal.onError(
+        restore(waitForItem(self, waiter)),
         () =>
-          internal.sync(() => {
+          core.withFiber((fiber) => {
             state.usage--
+            // Only a woken waiter is still registered here: one cancelled while
+            // asleep already left. It passes its wake on, so the capacity it was
+            // woken for is not stranded.
+            if (state.waiters.delete(waiter)) wakeWaiters(self, fiber, 1)
+            return internal.void
           })
       ),
       () => loop
@@ -555,42 +625,57 @@ const getSlowWith = <A, E, X, R>(
         state.usage--
         return internal.interrupt
       }
-      if (state.availableHead !== undefined) {
-        return lease(self, state.availableHead, fiber, restore)
+      // A borrower that has not waited yet queues behind the borrowers already
+      // waiting. Waiters keep their place until they take an item, so this
+      // also holds while a woken waiter has yet to run.
+      if (state.waiters.size > 0 && !state.waiters.has(waiter)) {
+        return wait
       }
-      return wait
+      // Replace failed slots only when the pool cannot grow.
+      const item = firstHealthyAvailable(self) ??
+        (targetSize(self) <= activeSize(self) ? state.availableHead : undefined)
+      if (item === undefined) {
+        return wait
+      }
+      if (item.exit._tag === "Failure") {
+        // A failure kept since the last check is this borrower's; `wait` delivers it.
+        if (waiter.failures !== (self as PoolImpl<A, E>)[Failures]) return wait
+        removeFailedItem(self, item)
+        return loop
+      }
+      state.waiters.delete(waiter)
+      return lease(self, item, fiber, restore)
     })
     const loop: Effect.Effect<X, any, R> = internal.suspend(() => {
       if (state.isShuttingDown) {
         state.usage--
         return internal.interrupt
       }
-      return targetSize(self) > activeSize(self)
-        ? internal.flatMap(
-          state.resizeSemaphore.withPermitsIfAvailable(1)(
-            Effect.forkIn(Effect.interruptible(resize(self)), state.scope)
-          ),
-          () => step
-        )
-        : step
+      const impl = self as PoolImpl<A, E>
+      waiter.failures = impl[Failures]
+      // A pending resize has yet to read the target, so it will count this
+      // borrower. A running one may not.
+      if (impl[ResizePending] || targetSize(self) <= activeSize(self)) return step
+      impl[ResizePending] = true
+      return internal.flatMap(
+        Effect.forkIn(Effect.interruptible(resize(self, impl[Failures])), state.scope),
+        () => step
+      )
     })
     return loop
   })
 
-const leaseItemBookkeeping = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): boolean => {
-  const state = self.state
-  if (item.exit._tag === "Failure") {
-    state.usage--
-    state.items.delete(item)
-    state.invalidated.delete(item)
-    removeAvailable(self, item)
-    return false
-  }
+const leaseItemBookkeeping = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): void => {
   item.refCount++
   if (item.refCount >= self.config.concurrency) {
     removeAvailable(self, item)
   }
-  return true
+}
+
+const removeFailedItem = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): void => {
+  self.state.items.delete(item)
+  self.state.invalidated.delete(item)
+  removeAvailable(self, item)
 }
 
 const leaseItem = <A, E>(
@@ -598,14 +683,14 @@ const leaseItem = <A, E>(
   item: PoolItem<A, E>,
   fiber: Fiber.Fiber<unknown, unknown>
 ): Effect.Effect<A, E> => {
-  if (!leaseItemBookkeeping(self, item)) {
-    return item.exit
-  }
+  leaseItemBookkeeping(self, item)
   const scope = Context.getUnsafe(fiber.context, Scope.Scope)
+  const returnLease = (item as PoolItemImpl<A, E>)[ReturnLease]
   if (scope.state._tag === "Closed") {
-    return internal.flatMap(item.release(item.exit), () => item.exit)
+    internal.onExitUnsafe(fiber, returnLease)
+  } else {
+    internal.scopeAddFinalizerUnsafe(scope, {}, returnLease)
   }
-  internal.scopeAddFinalizerUnsafe(scope, {}, item.release)
   return item.exit
 }
 
@@ -615,11 +700,19 @@ const leaseItemWith = <A, E>(
   fiber: Fiber.Fiber<unknown, unknown>
 ): Effect.Effect<A, E, Scope.Scope> => leaseItem(self, item, fiber)
 
-const releaseItem = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): Effect.Effect<void> =>
-  core.withFiber((fiber) => {
+// Builds `[ReturnLease]`. It returns the effect left to run: the wake of a
+// waiting borrower, the invalidation of an invalidated item, or `void`.
+const makeReturnLease = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): () => Effect.Effect<void> => {
+  // An effect, because the wake is scheduled on the dispatcher of the fiber
+  // that returns the lease.
+  const wake = core.withFiberSucceed((fiber) => wakeWaiters(self, fiber, 1))
+  return () => {
     const state = self.state
     item.refCount--
     state.usage--
+    if (item.refCount === 0) {
+      item.idleSince = (self as PoolImpl<A, E>)[PoolClock].currentTimeMillisUnsafe()
+    }
     if (state.invalidated.has(item)) {
       return invalidatePoolItem(self, item)
     }
@@ -630,48 +723,116 @@ const releaseItem = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): Effect.Effec
     // idempotent, so re-adding an available item is free.
     if (item.refCount < self.config.concurrency) {
       addAvailableFront(self, item)
-      wakeWaiters(self, fiber, 1)
+      if (state.waiters.size > 0) return wake
     }
     return internal.void
-  })
+  }
+}
 
-const waitForItem = <A, E>(self: Pool<A, E>): Effect.Effect<void> =>
-  internal.callback((resume) => {
+const firstHealthyAvailable = <A, E>(self: Pool<A, E>): PoolItem<A, E> | undefined => {
+  let item = self.state.availableHead
+  while (item !== undefined && item.exit._tag === "Failure") item = item.availableNext
+  return item
+}
+
+// The failure count when each kept failure was recorded.
+const failedAt = new WeakMap<PoolItem<unknown, unknown>, number>()
+
+// The first kept failure recorded after `failures`.
+const firstFailureAfter = <A, E>(self: Pool<A, E>, failures: number): PoolItem<A, E> | undefined => {
+  let item = self.state.availableHead
+  while (item !== undefined && (failedAt.get(item) ?? 0) <= failures) item = item.availableNext
+  return item
+}
+
+/**
+ * A borrower's entry in `State.waiters`. It stays registered from the first
+ * wait until the borrower takes an item or leaves, so the borrower keeps its
+ * place in the queue across wakes.
+ *
+ * `resume` is set while the borrower is asleep. A registered waiter without
+ * one has been woken and has yet to take an item, wait again or leave.
+ *
+ * `failures` is the pool's failure count at the borrower's last check. A
+ * failure while the borrower is awake is not delivered to it, so it compares
+ * the count before sleeping.
+ */
+interface Waiter<A, E> {
+  (failure?: Exit.Failure<A, E>): void
+  resume: ((effect: Effect.Effect<void, E>) => void) | undefined
+  failures: number
+}
+
+const makeWaiter = <A, E>(): Waiter<A, E> => {
+  const waiter = ((failure?: Exit.Failure<A, E>) => {
+    const resume = waiter.resume
+    if (resume === undefined) return
+    waiter.resume = undefined
+    resume(failure ?? internal.void)
+  }) as Waiter<A, E>
+  waiter.resume = undefined
+  waiter.failures = 0
+  return waiter
+}
+
+const waitForItem = <A, E>(self: Pool<A, E>, waiter: Waiter<A, E>): Effect.Effect<void, E> =>
+  internal.callbackNoSignal((resume) => {
     const state = self.state
-    if (state.availableHead !== undefined || state.isShuttingDown) {
+    if (
+      state.isShuttingDown ||
+      (state.waiters.size === 0 && firstHealthyAvailable(self) !== undefined)
+    ) {
       return resume(internal.void)
     }
-    const observer = () => {
-      state.waiters.delete(observer)
-      resume(internal.void)
+    if (waiter.failures !== (self as PoolImpl<A, E>)[Failures]) {
+      // An acquisition failed since the last check: take the kept failure, or
+      // check the pool again.
+      const failed = firstFailureAfter(self, waiter.failures)
+      if (failed === undefined) return resume(internal.void)
+      removeFailedItem(self, failed)
+      return resume(failed.exit as Exit.Failure<A, E>)
     }
-    state.waiters.add(observer)
+    waiter.resume = resume
+    // Re-adding a registered waiter keeps its position.
+    state.waiters.add(waiter)
     return internal.sync(() => {
-      state.waiters.delete(observer)
+      // Cancelled while asleep: leave at once, so no wake or failure is spent
+      // on it. Cancelled after a wake: stay until the wake is passed on.
+      if (waiter.resume !== undefined) {
+        waiter.resume = undefined
+        state.waiters.delete(waiter)
+      }
     })
-  })
+  }, self)
 
 const wakeWaiters = <A, E>(self: Pool<A, E>, fiber: Fiber.Fiber<unknown, unknown>, count: number) => {
   const waiters = self.state.waiters
   if (waiters.size === 0) return
   fiber.currentDispatcher.scheduleTask(() => {
+    // Walk the live set, so a waiter that leaves during the walk does not use
+    // up a wake. Skip waiters already woken, and stop once nothing is left to
+    // take.
     let remaining = count
-    const toWake: Array<() => void> = []
     for (const notify of waiters) {
-      if (remaining-- <= 0) break
-      toWake.push(notify)
-    }
-    for (let i = 0; i < toWake.length; i++) {
-      toWake[i]()
+      if (remaining <= 0 || self.state.availableHead === undefined) break
+      if ((notify as Waiter<A, E>).resume === undefined) continue
+      remaining--
+      notify()
     }
   }, 0)
 }
 
-const wakeAll = <A, E>(self: Pool<A, E>): Effect.Effect<void> =>
-  core.withFiber((fiber) => {
-    wakeWaiters(self, fiber, Number.POSITIVE_INFINITY)
-    return internal.void
-  })
+const firstSleepingWaiter = <A, E>(self: Pool<A, E>) => {
+  for (const notify of self.state.waiters) {
+    if ((notify as Waiter<A, E>).resume !== undefined) return notify
+  }
+  return undefined
+}
+
+// The borrower a failed acquisition is delivered to: the first one asleep,
+// unless a healthy item can serve it instead.
+const failureRecipient = <A, E>(self: Pool<A, E>) =>
+  firstHealthyAvailable(self) === undefined ? firstSleepingWaiter(self) : undefined
 
 // Reservations prevent reuse without extending the lifetime of borrowed items.
 const reservations = new WeakMap<PoolItem<unknown, unknown>, number>()
@@ -749,6 +910,7 @@ const removeAvailable = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): void => 
  *
  * @see {@link get} for retrieving scoped items from the pool
  *
+ * @stability stable
  * @category combinators
  * @since 2.0.0
  */
@@ -775,6 +937,7 @@ export const invalidate: {
  *
  * @see {@link get} for acquiring an item
  *
+ * @stability stable
  * @category combinators
  * @since 4.0.0
  */
@@ -821,6 +984,60 @@ export const reserve: {
     ))
 )
 
+/**
+ * Returns a snapshot of how many items are idle, in use, or being acquired
+ * and how many borrowers are waiting.
+ *
+ * **When to use**
+ *
+ * Use to sample pool occupancy for metrics, such as connection counts for a
+ * database driver.
+ *
+ * **Details**
+ *
+ * - `idle` and `used` count only successfully acquired items.
+ * - `acquiring` counts acquisition effects from start until success, failure,
+ *   or interruption. Queued acquisitions that have not started and reclaimed
+ *   items do not count.
+ * - An item is used while it has a borrower or a reservation, otherwise idle.
+ * - An invalidated item counts as used until its last borrower returns it.
+ *
+ * **Gotchas**
+ *
+ * The replacement for an invalidated item is acquired while the old one is
+ * still borrowed, so `idle + used + acquiring` can briefly exceed `max`. A
+ * borrower that has been woken but has not yet taken its item is not counted
+ * as pending. `pending` and `acquiring` are independent: a borrower waiting
+ * on an acquisition contributes to both.
+ *
+ * `idle + used + acquiring === 0` means the pool holds and is opening no items,
+ * not that every release finalizer has finished.
+ *
+ * @see {@link Stats} for the snapshot fields
+ *
+ * @stability unstable
+ * @category getters
+ * @since 4.0.0
+ */
+export const stats = <A, E>(self: Pool<A, E>): Effect.Effect<Stats> =>
+  Effect.sync(() => {
+    let idle = 0
+    let used = 0
+    for (const item of self.state.items) {
+      if (item.exit._tag !== "Success") continue
+      if (item.refCount > 0 || reservations.has(item)) used++
+      else idle++
+    }
+    return {
+      idle,
+      used,
+      acquiring: (self as PoolImpl<A, E>)[Acquiring],
+      pending: self.state.waiters.size,
+      min: self.config.minSize,
+      max: self.config.maxSize
+    }
+  })
+
 const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): Effect.Effect<void> =>
   Effect.suspend(() => {
     if (!self.state.items.has(poolItem)) {
@@ -845,39 +1062,56 @@ const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): E
     )
   })
 
-const resize = <A, E>(self: Pool<A, E>): Effect.Effect<void> =>
-  self.state.resizeSemaphore.withPermits(1)(resizeLoop(self))
+// `failures` is the failure count when a borrower requested the resize or the
+// previous pass ran. Startup and invalidation refills omit it.
+const resize = <A, E>(self: Pool<A, E>, failures?: number): Effect.Effect<void> =>
+  self.state.resizeSemaphore.withPermits(1)(resizeLoop(self, failures))
 
-const resizeLoop = <A, E>(self: Pool<A, E>): Effect.Effect<void> =>
+const resizeLoop = <A, E>(self: Pool<A, E>, failures: number | undefined): Effect.Effect<void> =>
   Effect.suspend(() => {
+    const impl = self as PoolImpl<A, E>
+    // The target read below counts every borrower so far.
+    impl[ResizePending] = false
     const active = activeSize(self)
     const target = targetSize(self)
-    if (active >= target) {
+    if (active >= target) return Effect.void
+    // After a failure, stop unless a borrower is asleep. The bump makes a
+    // borrower that relied on this resize, but has not slept yet, check again.
+    if (failures !== undefined && impl[Failures] !== failures && firstSleepingWaiter(self) === undefined) {
+      impl[Failures]++
       return Effect.void
     }
     const toAcquire = target - active
-    const acquireOne = self.config.strategy === strategyNoop
-      ? allocate(self)
-      : Effect.flatMap(
-        self.config.strategy.reclaim(self),
-        (item) => item ? Effect.succeed(item) : allocate(self)
-      )
-    if (toAcquire === 1) {
-      const acquired = Effect.tap(acquireOne, wakeAll(self))
-      return self.config.isFixed
-        ? Effect.asVoid(acquired)
-        : Effect.flatMap(acquired, (item) => item.exit._tag === "Failure" ? Effect.void : resizeLoop(self))
-    }
-    const acquired = acquireOne.pipe(
-      Effect.replicateEffect(toAcquire, { concurrency: toAcquire }),
-      Effect.tap(wakeAll(self))
+    // Wake waiters as each item arrives. Waiting for the whole batch would
+    // leave acquired items idle behind a slow acquisition, with every borrower
+    // queued behind the waiters.
+    const acquireOne = Effect.tap(
+      self.config.strategy === strategyNoop
+        ? allocate(self)
+        : Effect.flatMap(
+          self.config.strategy.reclaim(self),
+          (item) =>
+            item
+              ? Effect.sync(() => {
+                // A reclaimed item rejoins circulation like a released one.
+                if (self.state.items.has(item) && !self.state.invalidated.has(item)) addAvailableFront(self, item)
+                return item
+              })
+              : allocate(self)
+        ),
+      (item) =>
+        core.withFiber((fiber) => {
+          // A new item can only serve as many waiters as it has slots.
+          if (item.exit._tag === "Success") wakeWaiters(self, fiber, self.config.concurrency)
+          return internal.void
+        })
     )
-    return self.config.isFixed
-      ? Effect.asVoid(acquired)
-      : Effect.flatMap(
-        acquired,
-        (items) => items.some((_) => _.exit._tag === "Failure") ? Effect.void : resizeLoop(self)
-      )
+    return Effect.andThen(
+      toAcquire === 1
+        ? acquireOne
+        : Effect.replicateEffect(acquireOne, toAcquire, { concurrency: toAcquire, discard: true }),
+      resizeLoop(self, impl[Failures])
+    )
   })
 
 const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
@@ -887,27 +1121,54 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
       const scope = internal.scopeMakeUnsafe()
       const previousContext = fiber.context
       fiber.setContext(Context.add(impl[AcquireContext], Scope.Scope, scope))
-      const use = Effect.flatMap(Effect.exit(impl[Acquire]), (exit) => {
-        const item: PoolItem<A, E> = {
+      let acquiring = true
+      impl[Acquiring]++
+      const use = Effect.flatMap(Effect.exit(impl[Acquire]), (exit): Effect.Effect<PoolItem<A, E>> => {
+        // Publish completion and the item without yielding between them.
+        acquiring = false
+        impl[Acquiring]--
+        const item: PoolItemImpl<A, E> = {
           exit,
-          finalizer: Effect.catchCause(Scope.close(scope, exit), reportUnhandledError),
+          finalizer: Effect.ignoreCause(Scope.close(scope, exit), {
+            log: "Unhandled",
+            message: "Unhandled error in pool finalizer"
+          }),
           refCount: 0,
+          idleSince: impl[PoolClock].currentTimeMillisUnsafe(),
           disableReclaim: false,
           isAvailable: false,
           availablePrevious: undefined,
           availableNext: undefined,
-          release: undefined as any
+          release: undefined as any,
+          [ReturnLease]: undefined as any
         }
-        item.release = constant(releaseItem(self, item))
-        self.state.items.add(item)
-        addAvailable(self, item)
-        if (self.config.strategy === strategyNoop) {
-          return exit._tag === "Success" ? Effect.succeed(item) : Effect.as(item.finalizer, item)
+        item[ReturnLease] = makeReturnLease(self, item)
+        item.release = constant(internal.suspend(item[ReturnLease]))
+        const onAcquire = Effect.suspend(() =>
+          // A borrower may have removed the item before the callback runs.
+          self.state.items.has(item) ? self.config.strategy.onAcquire(item) : Effect.void
+        )
+        if (exit._tag === "Success") {
+          self.state.items.add(item)
+          addAvailable(self, item)
+          return self.config.strategy === strategyNoop ? Effect.succeed(item) : Effect.as(onAcquire, item)
         }
+        impl[Failures]++
+        // Deliver a waiting borrower its own failure; otherwise retain the slot.
+        const waiter = failureRecipient(self)
+        if (waiter !== undefined) {
+          waiter(exit)
+        } else {
+          failedAt.set(item, impl[Failures])
+          self.state.items.add(item)
+          addAvailable(self, item)
+          // Wake one sleeper to take or replace the failure. Wakes from a
+          // healthy item beside it may not reach that sleeper.
+          wakeWaiters(self, fiber, 1)
+        }
+        // Do not let cleanup delay a replacement acquisition.
         return Effect.as(
-          exit._tag === "Success"
-            ? self.config.strategy.onAcquire(item)
-            : Effect.flatMap(item.finalizer, () => self.config.strategy.onAcquire(item)),
+          Effect.forkIn(Effect.andThen(item.finalizer, onAcquire), self.state.scope, { startImmediately: true }),
           item
         )
       })
@@ -915,6 +1176,7 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
         restore(use) as Effect.Effect<PoolItem<A, E>>,
         (exit) => {
           fiber.setContext(previousContext)
+          if (acquiring) impl[Acquiring]--
           return exit._tag === "Failure" ? internal.scopeCloseUnsafe(scope, exit) : undefined
         },
         true
@@ -978,52 +1240,31 @@ const strategyCreationTTL = Effect.fnUntraced(function*<A, E>(ttl: Duration.Inpu
 })
 
 const strategyUsageTTL = Effect.fnUntraced(function*<A, E>(ttl: Duration.Input) {
-  const queue = yield* Queue.unbounded<PoolItem<A, E>>()
+  const clock = yield* Clock
+  const ttlMillis = Duration.toMillis(Duration.fromInputUnsafe(ttl))
   return identity<Strategy<A, E>>({
-    run: (pool) => {
-      const process: Effect.Effect<void> = Effect.suspend(() => {
-        const excess = activeSize(pool) - targetSize(pool)
-        if (excess <= 0) return Effect.void
-        return Queue.take(queue).pipe(
-          Effect.tap((item) => invalidatePoolItem(pool, item)),
-          Effect.flatMap(() => process)
-        )
-      })
-      return process.pipe(
-        Effect.delay(ttl),
-        Effect.forever({ disableYield: true })
-      )
-    },
-    onAcquire: (item) => Queue.offer(queue, item),
-    reclaim(pool) {
-      return Effect.suspend((): Effect.Effect<PoolItem<A, E> | undefined> => {
-        if (pool.state.invalidated.size === 0) {
-          return Effect.undefined
+    run: (pool) =>
+      Effect.suspend(() => {
+        const now = clock.currentTimeMillisUnsafe()
+        let wakeAt = now + ttlMillis
+        const hasExcess = activeSize(pool) > targetSize(pool)
+        let oldest: PoolItem<A, E> | undefined
+        for (const item of pool.state.items) {
+          if (item.refCount > 0 || pool.state.invalidated.has(item)) continue
+          const deadline = item.idleSince + ttlMillis
+          if (deadline > now) {
+            wakeAt = Math.min(wakeAt, deadline)
+          } else if (
+            hasExcess && !reservations.has(item) && (oldest === undefined || item.idleSince < oldest.idleSince)
+          ) {
+            oldest = item
+          }
         }
-        const item = Iterable.head(
-          Iterable.filter(pool.state.invalidated, (item) => !item.disableReclaim && !reservations.has(item))
-        )
-        if (item._tag === "None") {
-          return Effect.undefined
-        }
-        pool.state.invalidated.delete(item.value)
-        if (item.value.refCount < pool.config.concurrency) {
-          addAvailable(pool, item.value)
-        }
-        return Effect.as(Queue.offer(queue, item.value), item.value)
-      })
-    }
+        return oldest === undefined
+          ? clock.sleep(Duration.millis(wakeAt - now))
+          : invalidatePoolItem(pool, oldest)
+      }).pipe(Effect.forever({ disableYield: true })),
+    onAcquire: (_) => Effect.void,
+    reclaim: (_) => Effect.undefined
   })
 })
-
-const reportUnhandledError = <E>(cause: Cause.Cause<E>) =>
-  Effect.withFiber<void>((fiber) => {
-    const unhandledLogLevel = fiber.getRef(UnhandledLogLevel)
-    if (unhandledLogLevel) {
-      return Effect.logWithLevel(unhandledLogLevel)(
-        "Unhandled error in pool finalizer",
-        cause
-      )
-    }
-    return Effect.void
-  })

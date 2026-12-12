@@ -44,6 +44,16 @@ const assertThrowsTagged = (tag: string, run: () => unknown) => {
   assert.fail(`Expected ${tag} to be thrown`)
 }
 
+const thrownCodecError = (run: () => unknown): PgTypesResult.CodecError => {
+  try {
+    run()
+  } catch (error) {
+    assert.instanceOf(error, PgTypesResult.CodecError)
+    return error as PgTypesResult.CodecError
+  }
+  return assert.fail("Expected PgTypesCodecError to be thrown")
+}
+
 /** Every value below was produced by PostgreSQL for the encoded parameter. */
 const roundTrips: Array<{
   readonly name: keyof typeof rows
@@ -51,6 +61,8 @@ const roundTrips: Array<{
   readonly value: unknown
   /** Set when PostgreSQL normalises the value, so encode is checked separately. */
   readonly encoded?: unknown
+  /** Expected decoded value, if different from the input. */
+  readonly decoded?: unknown
 }> = [
   { name: "bool", oid: PgTypes.OID.bool, value: true },
   { name: "int2", oid: PgTypes.OID.int2, value: -12345 },
@@ -58,6 +70,7 @@ const roundTrips: Array<{
   { name: "int8Max", oid: PgTypes.OID.int8, value: BigInt("9223372036854775807") },
   { name: "int8Min", oid: PgTypes.OID.int8, value: BigInt("-9223372036854775808") },
   { name: "oid", oid: PgTypes.OID.oid, value: 4294967295 },
+  { name: "regclass", oid: PgTypes.OID.regclass, value: 4294967295 },
   { name: "float4", oid: PgTypes.OID.float4, value: 1.5 },
   { name: "float8", oid: PgTypes.OID.float8, value: -3.0625 },
   { name: "numeric", oid: PgTypes.OID.numeric, value: "12345.6789" },
@@ -82,13 +95,27 @@ const roundTrips: Array<{
   { name: "dateNegInfinity", oid: PgTypes.OID.date, value: "-infinity" },
   { name: "time", oid: PgTypes.OID.time, value: BigInt(45296000000) },
   { name: "timetz", oid: PgTypes.OID.timetz, value: "12:34:56+02:00" },
-  { name: "timestamp", oid: PgTypes.OID.timestamp, value: 1717171717123 },
-  { name: "timestampInfinity", oid: PgTypes.OID.timestamp, value: Number.POSITIVE_INFINITY },
-  { name: "timestamptz", oid: PgTypes.OID.timestamptz, value: 1717171717123 },
-  { name: "timestamptzNegInfinity", oid: PgTypes.OID.timestamptz, value: Number.NEGATIVE_INFINITY },
+  { name: "timestamp", oid: PgTypes.OID.timestamp, value: new Date(1717171717123) },
+  {
+    name: "timestampInfinity",
+    oid: PgTypes.OID.timestamp,
+    value: Number.POSITIVE_INFINITY,
+    decoded: new Date(Number.NaN)
+  },
+  { name: "timestamptz", oid: PgTypes.OID.timestamptz, value: new Date(1717171717123) },
+  {
+    name: "timestamptzNegInfinity",
+    oid: PgTypes.OID.timestamptz,
+    value: Number.NEGATIVE_INFINITY,
+    decoded: new Date(Number.NaN)
+  },
   { name: "int4ArrayWithNulls", oid: PgTypes.OID.int4Array, value: [1, null, -3] },
   { name: "textArrayEmpty", oid: PgTypes.OID.textArray, value: [] },
-  { name: "timestamptzArray", oid: PgTypes.OID.timestamptzArray, value: [0, null, 1717171717000] }
+  {
+    name: "timestamptzArray",
+    oid: PgTypes.OID.timestamptzArray,
+    value: [new Date(0), null, new Date(1717171717000)]
+  }
 ]
 
 /** One value per element OID that has an array type. */
@@ -101,6 +128,7 @@ const elementSamples: Record<number, unknown> = {
   [PgTypes.OID.int4]: 70000,
   [PgTypes.OID.text]: "héllo ☃",
   [PgTypes.OID.oid]: 4294967295,
+  [PgTypes.OID.regclass]: 4294967295,
   [PgTypes.OID.json]: { a: [1, 2] },
   [PgTypes.OID.jsonb]: { a: [1, 2] },
   [PgTypes.OID.cidr]: "10.0.0.0/8",
@@ -111,8 +139,8 @@ const elementSamples: Record<number, unknown> = {
   [PgTypes.OID.varchar]: "abc",
   [PgTypes.OID.date]: "2024-02-29",
   [PgTypes.OID.time]: BigInt(45296000000),
-  [PgTypes.OID.timestamp]: 1717171717123,
-  [PgTypes.OID.timestamptz]: 0,
+  [PgTypes.OID.timestamp]: new Date(1717171717123),
+  [PgTypes.OID.timestamptz]: new Date(0),
   [PgTypes.OID.timetz]: "12:34:56+02:00",
   [PgTypes.OID.numeric]: "-98765432109876543210",
   [PgTypes.OID.uuid]: "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
@@ -149,6 +177,185 @@ const binary = (oids: ReadonlyArray<number>): Array<PgTypesResult.Column> =>
   oids.map((dataTypeOid) => ({ dataTypeOid, format: 1 }))
 
 describe("PgTypes", () => {
+  describe("intervals", () => {
+    // PostgreSQL interval_send: int64 microseconds, int32 days, int32 months.
+    // Independent fixtures for the four values reported in #8743.
+    const wires = [
+      "000000036c8bc0800000000300000000",
+      "0000000000000000000000000000000e",
+      "0000000000000000ffffffff00000000",
+      "000000000016e3600000000000000000"
+    ]
+    const values = [
+      { months: 0, days: 3, microseconds: 14706000000n },
+      { months: 14, days: 0, microseconds: 0n },
+      { months: 0, days: -1, microseconds: 0n },
+      { months: 0, days: 0, microseconds: 1500000n }
+    ]
+
+    it("reads the reported intervals alongside text and SQL NULL", () => {
+      const { interval, text } = PgTypes.OID
+      const parser = PgProtocol.makeParser({
+        readField: PgTypes.makeFieldReader(binary([interval, interval, interval, interval, text, interval]))
+      })
+      const row = parser.push(dataRow([...wires.map(bytes), bytes("6f6b"), null]))[0] as PgProtocol.DataRow<unknown>
+      assert.deepStrictEqual(row.values, [...values, "ok", null])
+    })
+
+    it("encodes and decodes an interval array with a NULL element", () => {
+      const value = [values[0], null, values[2]]
+      const wire = bytes(
+        "0000000100000001000004a20000000300000001" +
+          "00000010000000036c8bc0800000000300000000" +
+          "ffffffff" +
+          "000000100000000000000000ffffffff00000000"
+      )
+      assert.deepStrictEqual(PgTypes.encodeParameter(PgTypes.array(value, PgTypes.OID.interval)), wire)
+      assert.deepStrictEqual(PgTypes.decode(wire, PgTypes.OID.intervalArray, 1), value)
+    })
+
+    it("preserves signed int32 and int64 boundaries without flattening calendar units", () => {
+      for (
+        const { value, wire } of [
+          {
+            wire: "80000000000000007fffffff80000000",
+            value: { months: -2147483648, days: 2147483647, microseconds: -9223372036854775808n }
+          },
+          {
+            wire: "7fffffffffffffff800000007fffffff",
+            value: { months: 2147483647, days: -2147483648, microseconds: 9223372036854775807n }
+          }
+        ]
+      ) {
+        assert.deepStrictEqual(PgTypes.decode(bytes(wire), PgTypes.OID.interval, 1), value)
+        assert.deepStrictEqual(PgTypes.encodeParameter(PgTypes.interval(value)), bytes(wire))
+      }
+    })
+
+    it("requires exactly sixteen payload bytes", () => {
+      for (const size of [15, 17]) {
+        assertThrowsTagged(
+          "PgTypesCodecError",
+          () => PgTypesResult.decode(new Uint8Array(size), PgTypes.OID.interval, 1)
+        )
+      }
+    })
+
+    it("rejects out-of-range calendar units and invalid microseconds", () => {
+      for (
+        const value of [
+          { months: -2147483649, days: 0, microseconds: 0n },
+          { months: 0, days: 2147483648, microseconds: 0n },
+          { months: 0, days: 0, microseconds: 9223372036854775808n },
+          { months: 0, days: 0, microseconds: 1 }
+        ]
+      ) {
+        assertThrowsTagged("PgTypesCodecError", () => PgTypesResult.encode(value, PgTypes.OID.interval))
+      }
+    })
+  })
+  describe("records", () => {
+    it("uses the text fallback unless the registry has a field codec", () => {
+      const wire = bytes("000000010000008e000000043c612f3e") // ROW('<a/>'::xml)
+      assert.deepStrictEqual(PgTypes.decode(wire, PgTypes.OID.record, 1), ["<a/>"])
+      const registry = PgTypesResult.makeRegistry()
+      registry.register<string>(142, {
+        encode: (value) => Result.succeed(new TextEncoder().encode(value)),
+        decode: (value) => Result.succeed(new TextDecoder().decode(value).toUpperCase())
+      })
+      const decoded = PgTypesResult.decode(wire, PgTypes.OID.record, 1, registry)
+      assert.deepStrictEqual(success(decoded), ["<A/>"])
+    })
+
+    it("rejects malformed records and encoding", () => {
+      const truncated = bytes("000000010000001700000004000000") // int4 field missing its last byte
+      assertThrowsTagged("PgTypesCodecError", () => PgTypesResult.decode(truncated, PgTypes.OID.record, 1))
+      assertThrowsTagged("PgTypesCodecError", () => PgTypesResult.encode([1], PgTypes.OID.record))
+    })
+  })
+  describe("ranges", () => {
+    it("encodes, decodes, and writes range and multirange wire formats", () => {
+      const int4Range: PgTypesResult.Range<number> = {
+        lower: 1,
+        upper: 5,
+        lowerInclusive: true,
+        upperInclusive: false,
+        empty: false
+      }
+      const emptyRange: PgTypesResult.Range<number> = {
+        lower: null,
+        upper: null,
+        lowerInclusive: false,
+        upperInclusive: false,
+        empty: true
+      }
+      const unbounded: PgTypesResult.Range<string> = {
+        lower: null,
+        upper: null,
+        lowerInclusive: false,
+        upperInclusive: false,
+        empty: false
+      }
+      const int4Wire = bytes("0200000004000000010000000400000005")
+      assert.deepStrictEqual(PgTypes.encode(int4Range, PgTypes.OID.int4range), int4Wire)
+      assert.deepStrictEqual(PgTypes.decode(int4Wire, PgTypes.OID.int4range, 1), int4Range)
+      assert.deepStrictEqual(PgTypes.encode(emptyRange, PgTypes.OID.int4range), bytes("01"))
+      assert.deepStrictEqual(PgTypes.encode(unbounded, PgTypes.OID.daterange), bytes("18"))
+      assert.deepStrictEqual(PgTypes.decode(bytes("18"), PgTypes.OID.daterange, 1), unbounded)
+      assert.deepStrictEqual(PgTypes.decode(bytes("00000000"), PgTypes.OID.int4multirange, 1), [])
+
+      const encodeBind = PgProtocol.makeBindEncoder(PgTypes.writeParameter)
+      const parameters = [
+        PgTypes.int4range(int4Range),
+        PgTypes.int4range(emptyRange),
+        PgTypes.daterange(unbounded),
+        PgTypes.int4multirange([int4Range])
+      ]
+      assert.deepStrictEqual(
+        encodeBind({ portal: "", statement: "", parameters }),
+        PgProtocol.encodeBind({
+          portal: "",
+          statement: "",
+          parameters: parameters.map(PgTypes.encodeParameter)
+        })
+      )
+    })
+
+    it("propagates registry overrides into range bounds, multiranges, and arrays", () => {
+      const registry = PgTypesResult.makeRegistry()
+      registry.register<bigint>(PgTypes.OID.timestamptz, {
+        encode: (value) => Result.succeed(int64Bytes(value)),
+        decode: (wire) => Result.succeed(new DataView(wire.buffer, wire.byteOffset, wire.byteLength).getBigInt64(0))
+      })
+      const value: ReadonlyArray<ReadonlyArray<PgTypesResult.Range<bigint>> | null> = [[{
+        lower: 123n,
+        upper: 456n,
+        lowerInclusive: true,
+        upperInclusive: false,
+        empty: false
+      }], null]
+      const wire = success(PgTypesResult.encode(value, PgTypes.OID.tstzmultirangeArray, registry))
+      assert.deepStrictEqual(success(PgTypesResult.decode(wire, PgTypes.OID.tstzmultirangeArray, 1, registry)), value)
+    })
+
+    it("rejects malformed wire values and invalid range inputs", () => {
+      for (const wire of ["", "0100", "02ffffffff", "02000000040000000100000004000000"]) {
+        assertThrowsTagged("PgTypesCodecError", () => PgTypesResult.decode(bytes(wire), PgTypes.OID.int4range, 1))
+      }
+      for (const wire of ["0000", "ffffffff", "7fffffff", "000000010000000201", "0000000000"]) {
+        assertThrowsTagged("PgTypesCodecError", () => PgTypesResult.decode(bytes(wire), PgTypes.OID.int4multirange, 1))
+      }
+      for (const value of [null, { lower: 1, upper: 5 }, { lower: 1, upper: 5, lowerInclusive: true, empty: false }]) {
+        assertThrowsTagged("PgTypesCodecError", () => PgTypesResult.encode(value, PgTypes.OID.int4range))
+      }
+      assertThrowsTagged(
+        "PgTypesCodecError",
+        () => PgTypesResult.encode("not-a-multirange", PgTypes.OID.int4multirange)
+      )
+      const sparse = PgTypesResult.encode(new Array(1), PgTypes.OID.int4multirange)
+      assert.isTrue(Result.isFailure(sparse) && sparse.failure._tag === "PgTypesCodecError")
+    })
+  })
   it("returns codec failures as Result values", () => {
     for (
       const result of [
@@ -163,14 +370,15 @@ describe("PgTypes", () => {
   })
 
   describe("round trips against captured PostgreSQL rows", () => {
-    for (const { encoded, name, oid, value } of roundTrips) {
+    for (const { decoded, encoded, name, oid, value } of roundTrips) {
       it(name, () => {
         const golden = column(rows[name])
-        assert.deepStrictEqual(PgTypes.decode(golden, oid, 1), value)
+        const expected = decoded === undefined ? value : decoded
+        assert.deepStrictEqual(PgTypes.decode(golden, oid, 1), expected)
         if (encoded !== false) {
           assert.deepStrictEqual(PgTypes.encode(value, oid), golden)
         }
-        assert.deepStrictEqual(PgTypes.decode(PgTypes.encode(value, oid), oid, 1), value)
+        assert.deepStrictEqual(PgTypes.decode(PgTypes.encode(value, oid), oid, 1), expected)
       })
     }
   })
@@ -362,8 +570,10 @@ describe("PgTypes", () => {
       )
     })
 
-    it("rejects NaN timestamps", () => {
+    it("rejects NaN and invalid Date timestamps", () => {
       assertThrowsTagged("PgTypesCodecError", () => PgTypes.encode(Number.NaN, PgTypes.OID.timestamptz))
+      assertThrowsTagged("PgTypesCodecError", () => PgTypes.encode(new Date(Number.NaN), PgTypes.OID.timestamptz))
+      assertThrowsTagged("PgTypesCodecError", () => PgTypes.encode(new Date(Number.NaN), PgTypes.OID.timestamp))
     })
 
     it("rejects timestamps outside the PostgreSQL int64 range", () => {
@@ -526,8 +736,30 @@ describe("PgTypes", () => {
   })
 
   describe("unknown OIDs", () => {
-    it("decodes to the raw bytes", () => {
-      assert.deepStrictEqual(PgTypes.decode(bytes("00ff"), 99999, 1), bytes("00ff"))
+    it("decodes unregistered scalar OIDs as UTF-8 text", () => {
+      for (const label of ["use_key", "gérer ☃", ""]) {
+        assert.strictEqual(PgTypes.decode(new TextEncoder().encode(label), 99999, 1), label)
+      }
+    })
+
+    it("rejects bytes that cannot be text with a codec failure naming the OID", () => {
+      // `0001000000000000` is pgvector's `'[0]'`: valid UTF-8, but binary data.
+      for (const [wire, reason] of [["ff", "UTF-8"], ["c3", "UTF-8"], ["c328", "UTF-8"], ["0001000000000000", "NUL"]]) {
+        const decoded = PgTypesResult.decode(bytes(wire), 99999, 1)
+        assert.isTrue(Result.isFailure(decoded))
+        if (Result.isFailure(decoded)) {
+          assert.strictEqual(decoded.failure._tag, "PgTypesCodecError")
+          assert.include(decoded.failure.message, reason)
+          assert.include(decoded.failure.message, "99999")
+        }
+      }
+    })
+
+    it("keeps bytea binary even when its bytes are invalid UTF-8", () => {
+      const payload = bytes("00ff")
+      const value = PgTypes.decode(payload, PgTypes.OID.bytea, 1)
+      assert.instanceOf(value, Uint8Array)
+      assert.deepStrictEqual(value, payload)
     })
 
     it("fails to encode until a codec is registered", () => {
@@ -597,6 +829,7 @@ describe("PgTypes", () => {
     it("agrees with the exact 64-bit conversion either side of the Number boundary", () => {
       const epochMs = BigInt(946684800000)
       const boundary = BigInt("9007199254740992")
+      const dateLimitMs = BigInt("8640000000000000")
       const micros = [
         BigInt(0),
         BigInt(1),
@@ -609,21 +842,45 @@ describe("PgTypes", () => {
         boundary + BigInt(7),
         -boundary,
         -boundary - BigInt(7),
+        (dateLimitMs - epochMs) * BigInt(1000),
+        (dateLimitMs - epochMs) * BigInt(1000) - BigInt(1),
+        (-dateLimitMs - epochMs) * BigInt(1000),
+        (-dateLimitMs - epochMs) * BigInt(1000) + BigInt(1)
+      ]
+      for (const oid of [PgTypes.OID.timestamp, PgTypes.OID.timestamptz]) {
+        for (const value of micros) {
+          const expectedMs = Number(value / BigInt(1000) + epochMs)
+          const decoded = PgTypes.decode(int64Bytes(value), oid, 1) as Date
+          assert.instanceOf(decoded, Date)
+          assert.isTrue(Number.isFinite(decoded.getTime()), `${value} microseconds, OID ${oid}`)
+          assert.strictEqual(decoded.getTime(), expectedMs, `${value} microseconds, OID ${oid}`)
+        }
+      }
+    })
+
+    it("decodes finite wire timestamps outside the Date range to invalid Dates", () => {
+      const epochMs = BigInt(946684800000)
+      const dateLimitMs = BigInt("8640000000000000")
+      const micros = [
+        (dateLimitMs + BigInt(1) - epochMs) * BigInt(1000),
+        (-dateLimitMs - BigInt(1) - epochMs) * BigInt(1000),
         BigInt("9223372036854775806"),
         BigInt("-9223372036854775807")
       ]
-      for (const value of micros) {
-        assert.strictEqual(
-          PgTypes.decode(int64Bytes(value), PgTypes.OID.timestamptz, 1),
-          Number(value / BigInt(1000)) + 946684800000,
-          `${value} microseconds`
-        )
+      for (const oid of [PgTypes.OID.timestamp, PgTypes.OID.timestamptz]) {
+        for (const value of micros) {
+          const decoded = PgTypes.decode(int64Bytes(value), oid, 1) as Date
+          assert.instanceOf(decoded, Date)
+          assert.isTrue(Number.isNaN(decoded.getTime()), `${value} microseconds, OID ${oid}`)
+        }
       }
     })
 
     it("round trips milliseconds through both the float and the BigInt path", () => {
       for (const ms of [0, 1, -1, 946684800000, 1717171717123, -62135596800000, 253402300799000, 9007199254740]) {
-        assert.strictEqual(PgTypes.decode(PgTypes.encode(ms, PgTypes.OID.timestamp), PgTypes.OID.timestamp, 1), ms)
+        const encoded = PgTypes.encode(ms, PgTypes.OID.timestamp)
+        assert.deepStrictEqual(PgTypes.encode(new Date(ms), PgTypes.OID.timestamp), encoded)
+        assert.deepStrictEqual(PgTypes.decode(encoded, PgTypes.OID.timestamp, 1), new Date(ms))
       }
     })
 
@@ -632,8 +889,8 @@ describe("PgTypes", () => {
       const after = new Uint8Array(8)
       new DataView(before.buffer).setBigInt64(0, BigInt(-1))
       new DataView(after.buffer).setBigInt64(0, BigInt(1))
-      assert.strictEqual(PgTypes.decode(before, PgTypes.OID.timestamp, 1), 946684800000)
-      assert.strictEqual(PgTypes.decode(after, PgTypes.OID.timestamp, 1), 946684800000)
+      assert.deepStrictEqual(PgTypes.decode(before, PgTypes.OID.timestamp, 1), new Date(946684800000))
+      assert.deepStrictEqual(PgTypes.decode(after, PgTypes.OID.timestamp, 1), new Date(946684800000))
     })
   })
 
@@ -773,6 +1030,11 @@ describe("PgTypes", () => {
       for (const value of ["\ufffd", "abc\ufffddef and some padding", "\ufffd".repeat(20)]) {
         assert.strictEqual(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
       }
+    })
+
+    it("keeps a leading U+FEFF when the string contains U+FFFD", () => {
+      const value = "\ufeffnote\ufffd"
+      assert.strictEqual(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
     })
 
     it("rejects a stray high byte at every position of the fast path", () => {
@@ -948,6 +1210,7 @@ describe("PgTypes", () => {
 
     it("maps element OIDs to array OIDs", () => {
       assert.strictEqual(PgTypes.arrayOidFor(PgTypes.OID.text), PgTypes.OID.textArray)
+      assert.strictEqual(PgTypes.arrayOidFor(PgTypes.OID.regclass), PgTypes.OID.regclassArray)
       assert.strictEqual(PgTypes.arrayOidFor(99999), undefined)
       assertThrowsTagged("PgTypesCodecError", () => PgTypes.array([], 99999))
     })
@@ -972,15 +1235,39 @@ describe("PgTypes", () => {
       assert.deepStrictEqual((messages[0] as PgProtocol.DataRow<unknown>).values, [null, "a"])
     })
 
-    it("copies the bytes of a column whose OID has no codec", () => {
-      const parser = PgProtocol.makeParser({ readField: PgTypes.makeFieldReader(binary([99999])) })
-      const payload = new Uint8Array([1, 2, 3])
+    it("reads unregistered scalar columns as UTF-8 text and preserves NULL", () => {
+      const parser = PgProtocol.makeParser({
+        readField: PgTypes.makeFieldReader(binary([PgTypes.OID.int4, 99999, 99999, 99999, 99999]))
+      })
+      const messages = parser.push(dataRow([
+        PgTypes.encode(7, PgTypes.OID.int4),
+        new TextEncoder().encode("use_key"),
+        new TextEncoder().encode("gérer ☃"),
+        new Uint8Array(0),
+        null
+      ]))
+      assert.deepStrictEqual((messages[0] as PgProtocol.DataRow<unknown>).values, [7, "use_key", "gérer ☃", "", null])
+    })
+
+    it("rejects an unregistered column that cannot be text with a codec error naming it", () => {
+      const columns = [
+        { dataTypeOid: PgTypes.OID.int4, format: 1, name: "id" },
+        { dataTypeOid: 99999, format: 1, name: "embedding" }
+      ]
+      for (const wire of ["ff", "c3", "c328", "0001000000000000"]) {
+        const parser = PgProtocol.makeParser({ readField: PgTypes.makeFieldReader(columns) })
+        const error = thrownCodecError(() => parser.push(dataRow([PgTypes.encode(7, PgTypes.OID.int4), bytes(wire)])))
+        assert.include(error.message, "embedding")
+        assert.include(error.message, "99999")
+      }
+    })
+
+    it("reads bytea as Uint8Array even when its bytes are invalid UTF-8", () => {
+      const parser = PgProtocol.makeParser({ readField: PgTypes.makeFieldReader(binary([PgTypes.OID.bytea])) })
+      const payload = bytes("00ff")
       const value = (parser.push(dataRow([payload]))[0] as PgProtocol.DataRow<unknown>).values[0]
+      assert.instanceOf(value, Uint8Array)
       assert.deepStrictEqual(value, payload)
-      // A copy, not a view into the parser's buffer, which is far larger and
-      // holds the whole frame rather than just this field.
-      assert.strictEqual((value as Uint8Array).byteOffset, 0)
-      assert.strictEqual((value as Uint8Array).buffer.byteLength, payload.length)
     })
 
     it("hands a view to a registered codec that cannot read in place", () => {

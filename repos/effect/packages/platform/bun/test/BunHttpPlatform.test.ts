@@ -3,9 +3,9 @@ import * as BunHttpPlatform from "@effect/platform-bun/BunHttpPlatform"
 import { assert, describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Effect from "effect/Effect"
-import type * as HttpBody from "effect/unstable/http/HttpBody"
-import * as HttpPlatform from "effect/unstable/http/HttpPlatform"
-import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse"
+import type * as HttpBody from "effect/http/HttpBody"
+import * as HttpPlatform from "effect/http/HttpPlatform"
+import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import { afterEach, beforeEach, vi } from "vitest"
 
 const readBody = (body: HttpBody.HttpBody) => {
@@ -93,6 +93,14 @@ describe("BunHttpPlatform", { concurrent: false }, () => {
         { sliced: yield* readBody(sliced.body), empty: yield* readBody(empty.body) },
         { sliced: "bc", empty: "" }
       )
+    }).pipe(Effect.provide(BunHttpPlatform.layer)))
+
+  it.effect("fileWebResponse looks up the content type from the name when File.type is empty", () =>
+    Effect.gen(function*() {
+      const platform = yield* HttpPlatform.HttpPlatform
+      const response = yield* platform.fileWebResponse(new File(["<h1>Effect</h1>"], "INDEX.HTML"))
+
+      assert.strictEqual(response.headers["content-type"], "text/html")
     }).pipe(Effect.provide(BunHttpPlatform.layer)))
 
   it.effect("fileResponse supports exact and empty ranges", () =>

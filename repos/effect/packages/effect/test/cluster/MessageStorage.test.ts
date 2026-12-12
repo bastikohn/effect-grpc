@@ -1,6 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Cause, Context, Effect, Exit, Fiber, Latch, Layer, Option, Schema } from "effect"
-import { TestClock } from "effect/testing"
 import {
   ClusterError,
   ClusterSchema,
@@ -8,15 +7,17 @@ import {
   EntityId,
   EntityType,
   Envelope,
+  MachineId,
   Message,
   MessageStorage,
   Reply,
   ShardId,
   ShardingConfig,
   Snowflake
-} from "effect/unstable/cluster"
-import { Headers } from "effect/unstable/http"
-import { Rpc, RpcSchema } from "effect/unstable/rpc"
+} from "effect/cluster"
+import { Headers } from "effect/http"
+import { Rpc, RpcSchema } from "effect/rpc"
+import { TestClock } from "effect/testing"
 
 const MemoryLayer = MessageStorage.layerMemory.pipe(
   Layer.provideMerge(Snowflake.layerGenerator),
@@ -104,6 +105,52 @@ describe("MessageStorage", () => {
         expect(messages).toHaveLength(0)
       }).pipe(Effect.provide(MessageStorage.MemoryDriver.layer)))
 
+    it.effect("resetRequests with no IDs leaves existing claims untouched", () =>
+      Effect.gen(function*() {
+        const storage = yield* MessageStorage.MessageStorage
+        const request = yield* makeRequest()
+        yield* storage.saveRequest(request)
+        expect(yield* storage.unprocessedMessages([request.envelope.address.shardId])).toHaveLength(1)
+        yield* storage.resetRequests([])
+        const driver = yield* MessageStorage.MemoryDriver
+        yield* driver.encoded.resetRequests([])
+        expect(yield* storage.unprocessedMessages([request.envelope.address.shardId])).toHaveLength(0)
+      }).pipe(Effect.provide(MemoryLayer)))
+
+    it.effect("resetRequests releases only the selected request at a shared address", () =>
+      Effect.gen(function*() {
+        const storage = yield* MessageStorage.MessageStorage
+        const selected = yield* makeRequest()
+        const unrelated = yield* makeRequest()
+        yield* storage.saveRequest(selected)
+        yield* storage.saveRequest(unrelated)
+        const shards = [selected.envelope.address.shardId]
+        expect(yield* storage.unprocessedMessages(shards)).toHaveLength(2)
+        yield* storage.resetRequests([selected.envelope.requestId])
+        const messages = yield* storage.unprocessedMessages(shards)
+        expect(messages.map((message) => message.envelope.requestId)).toEqual([selected.envelope.requestId])
+        expect(yield* storage.unprocessedMessages(shards)).toHaveLength(0)
+      }).pipe(Effect.provide(MemoryLayer)))
+
+    it.effect("resetRequests preserves chunk replies, exit replies, and completed state", () =>
+      Effect.gen(function*() {
+        const storage = yield* MessageStorage.MessageStorage
+        const streaming = yield* makeRequest({ rpc: StreamRpc, payload: StreamRpc.payloadSchema.make({ id: 123 }) })
+        const completed = yield* makeRequest()
+        yield* storage.saveRequest(streaming)
+        yield* storage.saveRequest(completed)
+        yield* storage.saveReply(yield* makeChunkReply(streaming))
+        yield* storage.saveReply(yield* makeReply(completed))
+        const replies = yield* storage.repliesFor([streaming, completed])
+        expect(replies).toHaveLength(2)
+        const shards = [streaming.envelope.address.shardId]
+        expect(yield* storage.unprocessedMessages(shards)).toHaveLength(1)
+        yield* storage.resetRequests([streaming.envelope.requestId, completed.envelope.requestId])
+        const messages = yield* storage.unprocessedMessages(shards)
+        expect(messages.map((message) => message.envelope.requestId)).toEqual([streaming.envelope.requestId])
+        expect(yield* storage.repliesFor([streaming, completed])).toEqual(replies)
+      }).pipe(Effect.provide(MemoryLayer)))
+
     it.effect("saves a request", () =>
       Effect.gen(function*() {
         const storage = yield* MessageStorage.MessageStorage
@@ -141,6 +188,60 @@ describe("MessageStorage", () => {
         const messages = yield* storage.unprocessedMessages([request.envelope.address.shardId])
         expect(messages).toHaveLength(0)
       }).pipe(Effect.provide(MemoryLayer)))
+    it.effect("deleteProcessed forgets requests of the entity type completed before the cutoff", () =>
+      Effect.gen(function*() {
+        const storage = yield* MessageStorage.MessageStorage
+        const cutoff = Date.UTC(2026, 0, 1)
+        const request = (id: number, entityType?: string) =>
+          makeRequest({ rpc: PrimaryKeyTest, payload: PrimaryKeyTest.payloadSchema.make({ id }), entityType })
+        const expired = yield* request(1)
+        const recent = yield* request(2)
+        const reset = yield* request(3)
+        const otherType = yield* request(4, "other")
+        for (const r of [expired, recent, reset, otherType]) {
+          yield* storage.saveRequest(r)
+        }
+        yield* storage.saveReply(yield* makeReply(expired, cutoff - 1))
+        yield* storage.saveReply(yield* makeReply(recent, cutoff + 1))
+        yield* storage.saveReply(yield* makeReply(reset, cutoff - 2))
+        yield* storage.clearReplies(reset.envelope.requestId)
+        yield* storage.saveReply(yield* makeReply(otherType, cutoff - 3))
+
+        const deleted = yield* storage.deleteProcessed({ entityType: "test", completedBefore: cutoff, limit: 100 })
+        expect(deleted).toEqual(1)
+
+        expect(yield* storage.repliesForUnfiltered([expired.envelope.requestId])).toEqual([])
+        expect((yield* storage.saveRequest(yield* request(1)))._tag).toEqual("Success")
+        for (const [id, kept] of [[2, recent], [3, reset], [4, otherType]] as const) {
+          const result = yield* storage.saveRequest(yield* request(id, kept.envelope.address.entityType))
+          expect(result._tag).toEqual("Duplicate")
+        }
+        expect(yield* storage.repliesForUnfiltered([recent.envelope.requestId, otherType.envelope.requestId]))
+          .toHaveLength(2)
+      }).pipe(Effect.provide(MemoryLayer)))
+
+    it.effect("does not store an AckChunk or Interrupt for a request deleteProcessed removed", () =>
+      Effect.gen(function*() {
+        const storage = yield* MessageStorage.MessageStorage
+        const snowflake = yield* Snowflake.Generator
+        const cutoff = Date.UTC(2026, 0, 1)
+        const request = yield* makeRequest({ rpc: StreamRpc, payload: StreamRpc.payloadSchema.make({ id: 1 }) })
+        const chunk = yield* makeChunkReply(request)
+        yield* storage.saveRequest(request)
+        yield* storage.saveReply(chunk)
+        yield* storage.saveReply(yield* makeReply(request, cutoff - 1))
+        expect(yield* storage.deleteProcessed({ entityType: "test", completedBefore: cutoff, limit: 100 })).toEqual(1)
+
+        // a late acknowledgement and cancellation for the deleted request
+        yield* storage.saveEnvelope(yield* makeAckChunk(request, chunk))
+        yield* storage.saveEnvelope(Message.OutgoingEnvelope.interrupt({
+          id: snowflake.nextUnsafe(),
+          requestId: request.envelope.requestId,
+          address: request.envelope.address
+        }))
+        expect(yield* storage.unprocessedMessages([request.envelope.address.shardId])).toEqual([])
+      }).pipe(Effect.provide(MemoryLayer)))
+
     it.effect("unprocessedMessages honors the limit option", () =>
       Effect.gen(function*() {
         const storage = yield* MessageStorage.MessageStorage
@@ -228,6 +329,29 @@ describe("MessageStorage", () => {
         yield* Fiber.await(fiber)
       }).pipe(Effect.provide(MemoryLayer)))
 
+    it.effect("interrupting reply handlers preserves remaining and later waiters", () =>
+      Effect.gen(function*() {
+        const storage = yield* MessageStorage.MessageStorage
+        const request = yield* makeRequest()
+        yield* storage.saveRequest(request)
+
+        const first = yield* storage.registerReplyHandler(request).pipe(
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* Fiber.interrupt(first)
+
+        const kept = yield* storage.registerReplyHandler(request).pipe(
+          Effect.forkChild({ startImmediately: true })
+        )
+        const interrupted = yield* storage.registerReplyHandler(request).pipe(
+          Effect.forkChild({ startImmediately: true })
+        )
+        yield* Fiber.interrupt(interrupted)
+
+        yield* storage.saveReply(yield* makeReply(request))
+        yield* Fiber.join(kept)
+      }).pipe(Effect.provide(MemoryLayer)))
+
     it.effect("unregisterShardReplyHandlers fails parked waiters during rebalance", () =>
       Effect.gen(function*() {
         const storage = yield* MessageStorage.MessageStorage
@@ -309,6 +433,43 @@ describe("MessageStorage", () => {
         const stored = yield* storage.repliesForUnfiltered([request.envelope.requestId])
         expect(JSON.stringify(stored)).toContain("MalformedMessage")
       }).pipe(Effect.provide(MemoryLayer)))
+
+    it.effect("requestsForAddress returns requests matching type, id and tag exactly across shards", () =>
+      Effect.gen(function*() {
+        const storage = yield* MessageStorage.MessageStorage
+        const save = (id: number, options?: {
+          readonly rpc?: Rpc.AnyWithProps
+          readonly entityType?: string
+          readonly entityId?: string
+          readonly shardId?: ShardId.ShardId
+        }) =>
+          makeRequest({
+            ...options,
+            rpc: options?.rpc ?? PrimaryKeyTest,
+            payload: options?.rpc ? { id } : PrimaryKeyTest.payloadSchema.make({ id })
+          }).pipe(Effect.tap((request) => storage.saveRequest(request)))
+
+        const unprocessed = yield* save(1)
+        const processed = yield* save(2)
+        yield* storage.saveReply(yield* makeReply(processed))
+        yield* save(3, { rpc: GetUserRpc })
+        yield* save(4, { shardId: ShardId.make("default", 2) })
+        yield* save(5, { rpc: Rpc.make("primarykeytest", { payload: { id: Schema.Number } }) })
+        yield* save(6, { entityId: "2" })
+        yield* save(7, { entityType: "Test" })
+
+        const found = yield* storage.requestsForAddress({
+          address: unprocessed.envelope.address,
+          tag: PrimaryKeyTest._tag
+        })
+        expect(found.map((r) => (r.payload as { readonly id: number }).id).sort()).toEqual([1, 2, 4])
+        expect(
+          yield* MessageStorage.noop.requestsForAddress({
+            address: unprocessed.envelope.address,
+            tag: PrimaryKeyTest._tag
+          })
+        ).toEqual([])
+      }).pipe(Effect.provide(MemoryLayer)))
   })
 })
 
@@ -325,6 +486,8 @@ export const makeRequest = Effect.fnUntraced(function*(options?: {
   readonly rpc?: Rpc.AnyWithProps
   readonly payload?: any
   readonly entityId?: string
+  readonly entityType?: string | undefined
+  readonly shardId?: ShardId.ShardId | undefined
 }) {
   const snowflake = yield* Snowflake.Generator
   const rpc = options?.rpc ?? GetUserRpc
@@ -332,8 +495,8 @@ export const makeRequest = Effect.fnUntraced(function*(options?: {
     envelope: Envelope.makeRequest<any>({
       requestId: snowflake.nextUnsafe(),
       address: EntityAddress.make({
-        shardId: ShardId.make("default", 1),
-        entityType: EntityType.make("test"),
+        shardId: options?.shardId ?? ShardId.make("default", 1),
+        entityType: EntityType.make(options?.entityType ?? "test"),
         entityId: EntityId.make(options?.entityId ?? "1")
       }),
       tag: rpc._tag,
@@ -368,11 +531,14 @@ export class StreamRpc extends Rpc.make("StreamTest", {
   primaryKey: (value) => value.id.toString()
 }) {}
 
-export const makeReply = Effect.fnUntraced(function*(request: Message.OutgoingRequest<any>) {
+// `completedAt` sets the reply id's timestamp, which storage treats as the completion time.
+export const makeReply = Effect.fnUntraced(function*(request: Message.OutgoingRequest<any>, completedAt?: number) {
   const snowflake = yield* Snowflake.Generator
   return new Reply.ReplyWithContext({
     reply: new Reply.WithExit({
-      id: snowflake.nextUnsafe(),
+      id: completedAt === undefined
+        ? snowflake.nextUnsafe()
+        : Snowflake.make({ timestamp: completedAt, machineId: MachineId.make(0), sequence: 0 }),
       requestId: request.envelope.requestId,
       exit: Exit.void as any
     }),

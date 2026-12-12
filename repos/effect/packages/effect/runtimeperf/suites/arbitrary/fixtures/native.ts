@@ -1,8 +1,8 @@
+import * as Arbitrary from "effect/Arbitrary"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as TestSchema from "effect/testing/TestSchema"
-import * as Arbitrary from "effect/unstable/arbitrary/Arbitrary"
 import assert from "node:assert/strict"
 import {
   makeBigDecimalSchema,
@@ -92,6 +92,87 @@ export const coldRegExpFirstSample = () => ({
     ),
   validate: validateRegExpValues(1)
 })
+
+const fixedRecordSample = (keyCount: number) => {
+  const key = Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(8))
+  const schema = Schema.Record(key, Schema.Null).check(
+    Schema.isMinProperties(keyCount),
+    Schema.isMaxProperties(keyCount)
+  )
+  const program = Arbitrary.sampleEffect(Arbitrary.schema(schema), { count: 1, size: keyCount, seed })
+  return {
+    run: () => Effect.runSync(program),
+    validate: (values: ReadonlyArray<Record<string, null>>) => {
+      assert.equal(values.length, 1)
+      assert.equal(Object.keys(values[0]).length, keyCount)
+      assert.ok(Schema.is(schema)(values[0]))
+    }
+  }
+}
+
+export const recordSample4Keys = () => fixedRecordSample(4)
+export const recordSample512Keys = () => fixedRecordSample(512)
+
+const firstPatternSample = (pattern: RegExp, size: number) => {
+  const schema = Schema.String.check(Schema.isPattern(pattern))
+  return {
+    run: () => Effect.runSync(Arbitrary.sampleEffect(Arbitrary.schema(schema), { count: 1, size, seed: 1 })),
+    validate: (values: ReadonlyArray<string>) => {
+      assert.equal(values.length, 1)
+      assert.ok(values[0].length <= size && pattern.test(values[0]))
+    }
+  }
+}
+
+export const regExpUnreachableRepeat = () => firstPatternSample(/^(?:a{65535}|b)$/, 16_384)
+
+export const regExpSparseConcat = () => {
+  const long = "x".repeat(4_096)
+  return firstPatternSample(new RegExp(`^(?:a|${long})(?:b|${long})$`), 8_192)
+}
+
+export const regExpConcatMissingLength = () => firstPatternSample(/^(?:|a{2,})(?:|b{2,})$/, 8_192)
+
+export const regExpConcatWideGap = () => firstPatternSample(/^a{0,1024}(?:|b{1025,})$/, 8_192)
+
+export const regExpPrefixedRepeat = () => {
+  const pattern = new RegExp(`^${"z".repeat(17)}(?:a|bb){128}$`)
+  const schema = Schema.String.check(Schema.isPattern(pattern), Schema.isBetweenLength(257, 257))
+  const program = Arbitrary.sampleEffect(Arbitrary.schema(schema), { count: 1, seed: 1 })
+  return { run: () => Effect.runSync(program), validate: validateSchemaValues(schema, 1) }
+}
+
+export const regExpRepeatAfterLargerSample = () => {
+  const arbitrary = Arbitrary.schema(Schema.String.check(Schema.isPattern(/^(?:a|b{2048})*$/)))
+  const sample = (size: number) => Arbitrary.sampleEffect(arbitrary, { count: 1, size, seed: 0 })
+  Effect.runSync(sample(2_048))
+  const program = sample(2_047)
+  const expected = ["a".repeat(2_047)]
+  return {
+    run: () => Effect.runSync(program),
+    validate: (values: ReadonlyArray<string>) => assert.deepEqual(values, expected)
+  }
+}
+
+export const regExpGrowingSizes = () => {
+  const pattern = /^[a-z]+(?:\.[a-z]+)*$/
+  const schema = Schema.String.check(Schema.isPattern(pattern))
+  return {
+    run: () => {
+      const arbitrary = Arbitrary.schema(schema)
+      const values: Array<string> = []
+      for (let size = 0; size <= 100; size++) {
+        values.push(Effect.runSync(Arbitrary.sampleEffect(arbitrary, { count: 1, size, seed: seed + size }))[0])
+      }
+      return values
+    },
+    validate: (values: ReadonlyArray<string>) => {
+      assert.equal(values.length, 101)
+      assert.ok(values.every((value, index) => pattern.test(value) && value.length <= Math.max(1, index)))
+      assert.ok(values.some((value) => value.length >= 90))
+    }
+  }
+}
 
 export const regExpSample64 = () => {
   const arbitrary = Arbitrary.schema(makeRegExpSchema())
@@ -387,6 +468,58 @@ export const checkPass100 = () => {
     run: () => Effect.runSync(program),
     validate: (result: Arbitrary.CheckResult<number, never>) => {
       assert.deepEqual(result, { _tag: "Passed", runs: 100, discards: 0 })
+    }
+  }
+}
+
+export const nonblankCheckPass100 = () => {
+  const nonblank = Schema.String.check(Schema.makeFilter((s) => s.trim().length > 0))
+  const program = Arbitrary.checkEffect(Arbitrary.schema(nonblank), () => true, { runs: 100, seed: 1 })
+  return {
+    run: () => Effect.runSync(program),
+    validate: (result: Arbitrary.CheckResult<string, never>) => {
+      assert.equal(result._tag, "Passed")
+      assert.equal(result.runs, 100)
+      assert.ok(result.discards > 0)
+    }
+  }
+}
+
+export const filterCheckExhausted = () => {
+  const arbitrary = Arbitrary.Constant(null).pipe(Arbitrary.filter(() => false))
+  const program = Arbitrary.checkEffect(arbitrary, () => true, { runs: 2, seed: 1, size: 512, maxDiscards: 1_000 })
+  return {
+    run: () => Effect.runSync(program),
+    validate: (result: Arbitrary.CheckResult<null, never>) => {
+      assert.deepEqual(result, { _tag: "Exhausted", runs: 0, discards: 1_001, seed: 1, diagnostics: [] })
+    }
+  }
+}
+
+export const arrayCheckPass100 = () => {
+  const arbitrary = Arbitrary.schema(Schema.Array(Schema.Int))
+  const program = Arbitrary.checkEffect(arbitrary, () => true, { runs: 100, seed, size: 50 })
+  return {
+    run: () => Effect.runSync(program),
+    validate: (result: Arbitrary.CheckResult<ReadonlyArray<number>, never>) => {
+      assert.deepEqual(result, { _tag: "Passed", runs: 100, discards: 0 })
+    }
+  }
+}
+
+export const arrayCheckFalsifyAndShrink = () => {
+  const arbitrary = Arbitrary.schema(Schema.Array(Schema.Literals([8, 27, 0, 1])))
+  const property = (values: ReadonlyArray<number>) => !(values.includes(27) && values.indexOf(0) > values.indexOf(27))
+  const program = Arbitrary.checkEffect(arbitrary, property, { runs: 1, seed: 1967, size: 4 })
+  return {
+    run: () => Effect.runSync(program),
+    validate: (result: Arbitrary.CheckResult<ReadonlyArray<number>, never>) => {
+      assert.equal(result._tag, "Falsified")
+      if (result._tag !== "Falsified") return
+      assert.deepEqual(result.initialInput, [8, 27, 0, 1])
+      // Both revisions must preserve the failure; the regression test checks the new, smaller result.
+      assert.equal(property(result.shrunkInput), false)
+      assert.ok(result.shrunkInput.length <= 3)
     }
   }
 }

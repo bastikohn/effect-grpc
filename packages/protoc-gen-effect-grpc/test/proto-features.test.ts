@@ -161,7 +161,17 @@ describe("proto feature fixtures", () => {
     ]);
     stage(generateProtoFeature("int64_bigint"), [
       'import { Int64Scalars } from "./int64_bigint_effect_grpc.js";',
-      "const value: Int64Scalars = { id: 1n, count: 2n, delta: -3n, hash: 4n, value: -5n };",
+      "const value: Int64Scalars = {",
+      "  id: 1n,",
+      "  count: 2n,",
+      "  delta: -3n,",
+      "  hash: 4n,",
+      "  value: -5n,",
+      '  textId: "6",',
+      '  textCount: "7",',
+      '  textDeltas: ["-8"],',
+      '  textChoice: { case: "textHash", value: "9" },',
+      "};",
       encodes("Int64Scalars", "value"),
     ]);
     // As method types the well-knowns are `GrpcSchema` codecs referenced
@@ -201,7 +211,7 @@ describe("proto feature fixtures", () => {
       "  metadata: { enabled: true },",
       "  dynamicValue: { nested: false },",
       '  listValue: [1, "two"],',
-      '  updateMask: "fooBar,baz",',
+      '  updateMask: { paths: ["foo_bar", "baz"] },',
       '  choice: { case: "timeout", value: Duration.seconds(1) },',
       '  labelsByNumber: { 1: "one" },',
       "  statesByNumber: { 2: 1 },",
@@ -377,19 +387,40 @@ describe("proto feature fixtures", () => {
     expect(codec.roundTrip(value)).toEqual(value);
   });
 
-  it("round-trips 64-bit scalar fields as bigint", async () => {
+  it("round-trips 64-bit scalar fields as bigint or JS_STRING strings", async () => {
     const codec = await methodCodec(
       generateProtoFeature("int64_bigint"),
       "Int64BigintFeature",
       "Echo",
       "Int64Scalars",
     );
-    const value = { id: 1n, count: 2n, delta: -3n, hash: 4n, value: -5n };
+    const value = {
+      id: 1n,
+      count: 2n,
+      delta: -3n,
+      hash: 4n,
+      value: -5n,
+      textId: "6",
+      textCount: "18446744073709551615",
+      textDeltas: ["-8", "0"],
+      textChoice: { case: "textHash", value: "9" },
+    };
 
     expect(codec.encode(value)).toMatchObject(value);
     expect(codec.roundTrip(value)).toEqual(value);
     expect(() => codec.encode({ ...value, count: -1n })).toThrow();
     expect(() => codec.decode({ ...value, count: -1n })).toThrow();
+    // `jstype = JS_STRING` fields are strings, "0" when unset.
+    expect(codec.decode(codec.message())).toEqual({
+      id: 0n,
+      count: 0n,
+      delta: 0n,
+      hash: 0n,
+      value: 0n,
+      textId: "0",
+      textDeltas: [],
+      textChoice: { case: undefined },
+    });
   });
 
   it("round-trips well-known fields and method types", async () => {
@@ -516,7 +547,7 @@ describe("proto feature fixtures", () => {
       metadata: { enabled: true, nested: { list: [1, "two", null] } },
       dynamicValue: { nested: false },
       listValue: [1, "two"],
-      updateMask: "fooBar,baz",
+      updateMask: { paths: ["foo_bar", "baz"] },
       choice: { case: "state", value: 1 },
       labelsByNumber: { 1: "one" },
       statesByNumber: { 2: 1 },

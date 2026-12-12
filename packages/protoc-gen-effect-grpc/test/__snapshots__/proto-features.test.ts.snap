@@ -196,6 +196,10 @@ export class Int64Scalars extends Schema.Opaque<Int64Scalars>()(
     delta: Schema.BigInt,
     hash: Schema.BigInt.check(Schema.isGreaterThanOrEqualToBigInt(0n)),
     value: Schema.BigInt,
+    textId: Schema.String,
+    textCount: Schema.optional(Schema.String),
+    textDeltas: Schema.Array(Schema.String),
+    textChoice: Schema.Union([Schema.Struct({ case: Schema.Literal("textHash"), value: Schema.String }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
   }),
 ) {}
 

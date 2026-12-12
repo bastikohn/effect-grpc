@@ -72,7 +72,8 @@ export interface RefreshingTokenOptions<E, R, E2, R2> {
 
 /**
  * Live {@link BearerToken}: acquire a token once, hold it in a `Ref`, and fork
- * a scoped daemon that re-mints it on every `interval` tick. The daemon lives
+ * a scoped daemon that re-mints it right away and then every `interval`
+ * after the previous cycle. The daemon lives
  * exactly as long as the layer's scope, and {@link bearerInterceptor} picks up
  * each rotation on the next request.
  */
@@ -94,9 +95,9 @@ export const layerRefreshingToken = <E, R, E2, R2>(
         Effect.ignore,
       );
       // `Schedule.spaced` waits the interval after each cycle completes, so
-      // a slow refresh never drifts the following one. The first cycle runs
-      // as soon as the layer is live: an immediate re-mint is one extra call
-      // and proves the refresh path (and its failure log) right away.
+      // a slow refresh never overlaps the following one. The first cycle
+      // runs as soon as the layer is live: an immediate re-mint is one extra
+      // call and proves the refresh path (and its failure log) right away.
       yield* refreshOnce.pipe(
         Effect.repeat(Schedule.spaced(options.interval)),
         Effect.interruptible,

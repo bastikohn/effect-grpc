@@ -50,7 +50,7 @@ There is no second interceptor dispatcher and no Effect middleware pipeline.
 
 The runtime has two entry points. The package root is portable: it runs
 wherever connect does, browsers and edge runtimes included, and a lint rule
-keeps Node built-ins out of it. `@effect-grpc/effect-grpc/node` adds the
+keeps `node:` imports and the `GrpcNode*` modules out of it. `@effect-grpc/effect-grpc/node` adds the
 `GrpcNode*` modules. Generated code imports only the root. Files under
 `internal/*` are not public and package exports intentionally block those
 subpaths.
@@ -73,8 +73,8 @@ behavior across all four method kinds. They cover success, status failures,
 metadata, trace headers, deadlines, mid-stream failures, request-stream
 failures, cancellation in both directions, TLS, and server interceptors.
 
-Runtime tests cover what can be asserted without a real socket: the codec
-error policy per call shape, handler interruption when a call is aborted, the
+Runtime tests cover the library's own semantics, over a loopback server where
+the wire matters: the codec error policy per call shape, handler interruption when a call is aborted, the
 per-call handler context, telemetry, and parity between the connect and
 in-memory protocols — including the public deadline contract, that a positive
 `timeoutMs` bounds the lifetime of every call shape with `deadline_exceeded`.

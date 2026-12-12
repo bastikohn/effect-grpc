@@ -39,7 +39,7 @@ export const generateSchemas = (
             ["  ", S(".Struct({")],
             ...message.fields.map(
               (field): Printable => [
-                `    ${field.name}: `,
+                `    ${propertyKey(field.name)}: `,
                 fieldSchema(field, message.name, recursiveEdges),
                 ",",
               ],
@@ -51,6 +51,10 @@ export const generateSchemas = (
     ),
   ];
 };
+
+// A local name such as `1foo` (from proto field `_1foo`) is no identifier.
+const propertyKey = (name: string) =>
+  /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name);
 
 /** `export const <name> = <schema>;` and its decoded type of the same name. */
 const typedSchema = (

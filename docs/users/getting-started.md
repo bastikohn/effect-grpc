@@ -162,7 +162,9 @@ complete implementations, provide `GrpcClient.layerProtocolInMemory` with the
 `GrpcServer.handlers` values a server would serve. The in-memory protocol keeps
 the call semantics of the wire (metadata validation and normalization,
 deadlines, status errors, request-stream failure) but skips sockets, protobuf
-encoding and server interceptors.
+encoding and server interceptors. Two consequences: the method schemas never
+run, so they cannot reject a value, and a handler defect reaches the caller as
+that defect where a server would answer `internal`.
 
 ## Bearer Authentication
 

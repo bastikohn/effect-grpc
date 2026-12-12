@@ -235,7 +235,7 @@ export const makeRoutes = Effect.fnUntraced(function* <R>(
       // A method left out is answered by connect itself, as `unimplemented`.
       const methods: Record<string, unknown> = {};
       for (const [name, method] of Object.entries(service.methods)) {
-        const handler = implementation[name];
+        const handler = implementation[name]?.bind(implementation);
         if (handler === undefined) continue;
         // The cast re-attaches the `R` the run context already provides.
         methods[name] = isEffectKind(method.kind)

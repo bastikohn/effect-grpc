@@ -26,6 +26,10 @@ generated server code, no method registry and no per-method client wrapper.
 | `CodegenSupport.GrpcCallOptions`                                             | `GrpcClient.CallOptions`                                                               |
 | `CodegenSupport.GrpcServerContext` (`method.tag`)                            | `GrpcServer.CallContext` (`method.name`)                                               |
 | `GrpcClientProtocol.metadataInterceptor`                                     | `GrpcClient.metadataInterceptor`                                                       |
+| `GrpcClientProtocol.makeTransport`, `GrpcClientTlsOptions`                   | `GrpcNodeClient.makeTransport`, `GrpcNodeClient.TlsOptions`                            |
+| `GrpcNodeServer.GrpcServerTlsOptions`, `ServeAllService`                     | `GrpcNodeServer.TlsOptions`, `GrpcServer.Handlers`                                     |
+| `UserServiceClientService`, `UserServiceImplementation`                      | `UserServiceClient["Service"]`, `GrpcServer.Implementation<typeof UserService>`        |
+| `UserServiceClientError`, `GrpcReflection.ReflectionClientError`             | `GrpcStatusError.GrpcStatusError`                                                      |
 
 Other changes:
 
@@ -35,7 +39,7 @@ Other changes:
 - Method kinds are spelled as protobuf-es spells them (`server_streaming`, not
   `server-streaming`).
 - Handler requirements are provided to the server layer and built once; the
-  `handlersEffect` step and its lifetime pitfall are gone.
+  `handlersEffect` step is gone.
 - `GrpcNodeServer.make` returns the address it bound, so `port: 0` works.
 - A method without a handler is answered by connect as `unimplemented`.
 - In-memory handlers receive the same `CallContext` as served handlers.

@@ -121,6 +121,9 @@ importers:
       '@connectrpc/connect':
         specifier: ^2.0.0
         version: 2.1.1(@bufbuild/protobuf@2.12.0)
+      '@connectrpc/connect-node':
+        specifier: ^2.0.0
+        version: 2.1.1(@bufbuild/protobuf@2.12.0)(@connectrpc/connect@2.1.1(@bufbuild/protobuf@2.12.0))
       '@effect-grpc/effect-grpc':
         specifier: workspace:*
         version: link:../../packages/effect-grpc
@@ -136,9 +139,6 @@ importers:
 
   packages/effect-grpc:
     dependencies:
-      '@connectrpc/connect-node':
-        specifier: ^2.0.0
-        version: 2.1.1(@bufbuild/protobuf@2.12.0)(@connectrpc/connect@2.1.1(@bufbuild/protobuf@2.12.0))
       effect:
         specifier: ^4.2.1
         version: 4.2.1
@@ -149,6 +149,9 @@ importers:
       '@connectrpc/connect':
         specifier: ^2.0.0
         version: 2.1.1(@bufbuild/protobuf@2.12.0)
+      '@connectrpc/connect-node':
+        specifier: ^2.0.0
+        version: 2.1.1(@bufbuild/protobuf@2.12.0)(@connectrpc/connect@2.1.1(@bufbuild/protobuf@2.12.0))
 
   packages/protoc-gen-effect-grpc:
     dependencies:

@@ -6,7 +6,6 @@ import {
   toJson,
 } from "@bufbuild/protobuf";
 import {
-  FieldMaskSchema,
   ListValueSchema,
   StructSchema,
   ValueSchema,
@@ -156,5 +155,9 @@ export const Value = json(ValueSchema, Schema.Json);
 /** `google.protobuf.ListValue` as a JSON array. */
 export const ListValue = json(ListValueSchema, Schema.Array(Schema.Json));
 
-/** `google.protobuf.FieldMask` as its JSON form, a comma-separated path list. */
-export const FieldMask = json(FieldMaskSchema, Schema.String);
+/**
+ * `google.protobuf.FieldMask`, as the field paths it lists
+ * (`user.display_name`). Not its JSON form: that renames paths to
+ * lowerCamelCase and cannot represent every path a peer may send.
+ */
+export const FieldMask = Schema.Struct({ paths: Schema.Array(Schema.String) });

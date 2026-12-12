@@ -26,10 +26,6 @@ const protoBase = (protoFileName: string) =>
     ? protoFileName.slice(0, -".proto".length)
     : protoFileName;
 
-/** A protobuf-es descriptor from the sibling `*_pb` file. */
-export const pbValue = (protoFileName: string, name: string): ImportSymbol =>
-  createImportSymbol(name, `./${protoBase(protoFileName)}_pb.js`);
-
 /** A value exported by another proto file's `*_effect_grpc` output. */
 export const effectValue = (
   protoFileName: string,

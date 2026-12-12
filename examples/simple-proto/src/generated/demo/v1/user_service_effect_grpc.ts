@@ -2,102 +2,52 @@
 // @generated from file demo/v1/user_service.proto (package demo.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema, Stream } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { UserService } from "./user_service_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcService } from "@effect-grpc/effect-grpc";
+import { UserService as UserService$1 } from "./user_service_pb.js";
 
-export const GetUserRequestSchema = Schema.Struct({
-  id: Schema.String,
+export class GetUserRequest extends Schema.Opaque<GetUserRequest>()(
+  Schema.Struct({
+    id: Schema.String,
+  }),
+) {}
+
+export class GetUserResponse extends Schema.Opaque<GetUserResponse>()(
+  Schema.Struct({
+    user: Schema.optional(Schema.suspend((): typeof User => User)),
+  }),
+) {}
+
+export class WatchUsersRequest extends Schema.Opaque<WatchUsersRequest>()(
+  Schema.Struct({
+    tenantId: Schema.String,
+    count: Schema.Number,
+  }),
+) {}
+
+export class User extends Schema.Opaque<User>()(
+  Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+  }),
+) {}
+
+export class UserEvent extends Schema.Opaque<UserEvent>()(
+  Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    action: Schema.String,
+    sequence: Schema.Number,
+  }),
+) {}
+
+export const UserService = GrpcService.make(UserService$1, {
+  getUser: { input: GetUserRequest, output: GetUserResponse },
+  watchUsers: { input: WatchUsersRequest, output: UserEvent },
 });
-export type GetUserRequest = Schema.Schema.Type<typeof GetUserRequestSchema>;
 
-export const GetUserResponseSchema = Schema.Struct({
-  user: Schema.optional(Schema.suspend((): typeof UserSchema => UserSchema)),
-});
-export type GetUserResponse = Schema.Schema.Type<typeof GetUserResponseSchema>;
-
-export const WatchUsersRequestSchema = Schema.Struct({
-  tenantId: Schema.String,
-  count: Schema.Number,
-});
-export type WatchUsersRequest = Schema.Schema.Type<typeof WatchUsersRequestSchema>;
-
-export const UserSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-});
-export type User = Schema.Schema.Type<typeof UserSchema>;
-
-export const UserEventSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  action: Schema.String,
-  sequence: Schema.Number,
-});
-export type UserEvent = Schema.Schema.Type<typeof UserEventSchema>;
-
-export const UserServiceGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "demo.v1.UserService/GetUser",
-    {
-      kind: "unary",
-      tag: "demo.v1.UserService/GetUser",
-      service: UserService,
-      localName: "getUser",
-      payloadSchema: GetUserRequestSchema,
-      successSchema: GetUserResponseSchema,
-    },
-  ],
-  [
-    "demo.v1.UserService/WatchUsers",
-    {
-      kind: "server-streaming",
-      tag: "demo.v1.UserService/WatchUsers",
-      service: UserService,
-      localName: "watchUsers",
-      payloadSchema: WatchUsersRequestSchema,
-      successSchema: UserEventSchema,
-    },
-  ],
-]);
-
-export type UserServiceClientError = GrpcStatusError.GrpcStatusError;
-
-export interface UserServiceClientService {
-  readonly getUser: (request: GetUserRequest, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<GetUserResponse, UserServiceClientError>;
-  readonly watchUsers: (request: WatchUsersRequest, options?: CodegenSupport.GrpcCallOptions) => Stream.Stream<UserEvent, UserServiceClientError>;
+export class UserServiceClient extends Context.Service<UserServiceClient, GrpcClient.Client<typeof UserService>>()("demo.v1.UserService/Client") {
+  static readonly layer = Layer.effect(UserServiceClient, GrpcClient.make(UserService));
+  static readonly layerTest = GrpcClient.layerTest(UserServiceClient, UserService);
 }
-
-const makeUserServiceClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    getUser: ((request, options) => invoker.unary("demo.v1.UserService/GetUser", request, options)) as UserServiceClientService["getUser"],
-    watchUsers: ((request, options) => invoker.serverStream("demo.v1.UserService/WatchUsers", request, options)) as UserServiceClientService["watchUsers"],
-  } satisfies UserServiceClientService;
-});
-
-export class UserServiceClient extends Context.Service<UserServiceClient, UserServiceClientService>()("demo.v1.UserService/UserServiceClient", {
-  make: makeUserServiceClient,
-}) {}
-
-export const UserServiceClientLayer = Layer.effect(UserServiceClient, UserServiceClient.make);
-
-export interface UserServiceImplementation<R = never> {
-  readonly getUser: (request: GetUserRequest, context: CodegenSupport.GrpcServerContext) => Effect.Effect<GetUserResponse, GrpcStatusError.GrpcStatusError, R>;
-  readonly watchUsers: (request: WatchUsersRequest, context: CodegenSupport.GrpcServerContext) => Stream.Stream<UserEvent, GrpcStatusError.GrpcStatusError, R>;
-}
-
-export const UserServiceHandlers = <R>(
-  implementation: UserServiceImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "demo.v1.UserService/GetUser": {
-      kind: "unary",
-      handler: (request, context) => implementation.getUser(request as GetUserRequest, context),
-    },
-    "demo.v1.UserService/WatchUsers": {
-      kind: "server-streaming",
-      handler: (request, context) => implementation.watchUsers(request as WatchUsersRequest, context),
-    },
-  });
 

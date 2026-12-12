@@ -2,7 +2,6 @@ import type { Printable } from "@bufbuild/protoplugin";
 
 import type {
   EnumFieldModel,
-  EnumModel,
   FieldModel,
   FieldValueModel,
   GeneratorFile,
@@ -10,10 +9,9 @@ import type {
   MessageModel,
   ScalarKind,
 } from "./types.js";
-import { grpcWellKnownName } from "./naming.js";
 import { exportDecl, joinPrintables } from "./printing.js";
 import * as sym from "./symbols.js";
-import { wellKnownKinds, type WellKnownKind } from "./wellKnown.js";
+import type { WellKnownKind } from "./wellKnown.js";
 
 /** The effect `Schema` namespace import followed by raw text. */
 const S = (rest: string): Printable => [sym.Schema, rest];
@@ -25,57 +23,42 @@ export const generateSchemas = (
   file: GeneratorFile,
 ): ReadonlyArray<Printable> => {
   const recursiveEdges = findRecursiveEdges(file.messages);
-  const wellKnownMethodTypes = new Set(
-    file.services.flatMap((service) =>
-      service.methods.flatMap((method) => [
-        method.inputType.wellKnown,
-        method.outputType.wellKnown,
-      ]),
-    ),
-  );
   return [
-    ...wellKnownKinds
-      .filter((type) => wellKnownMethodTypes.has(type))
-      .flatMap((type) =>
-        // As a method input/output every well-known type is its message,
-        // so each one is the `GrpcSchema` codec of the same name.
-        namedSchema(grpcWellKnownName(type), G(type)),
-      ),
-    ...file.enums.flatMap(enumSchema),
+    ...file.enums.flatMap((desc) => typedSchema(desc.name, S(".Number"))),
     ...file.messages.flatMap((message) =>
-      namedSchema(
-        message.name,
-        message.fields.length === 0
-          ? G("Empty")
-          : [
-              S(".Struct({\n"),
-              ...message.fields.map(
-                (field): Printable => [
-                  `  ${field.name}: `,
-                  fieldSchema(field, message.name, recursiveEdges),
-                  ",\n",
-                ],
-              ),
-              "})",
+      message.fields.length === 0
+        ? typedSchema(message.name, G("Empty"))
+        : [
+            // An opaque struct: the plain struct schema at runtime, whose
+            // `Type` is named after the message in every signature.
+            [
+              exportDecl("class", message.name),
+              " extends ",
+              S(`.Opaque<${message.name}>()(`),
             ],
-      ),
+            ["  ", S(".Struct({")],
+            ...message.fields.map(
+              (field): Printable => [
+                `    ${field.name}: `,
+                fieldSchema(field, message.name, recursiveEdges),
+                ",",
+              ],
+            ),
+            "  }),",
+            ") {}",
+            "",
+          ],
     ),
   ];
 };
 
-/** `export const <name>Schema = <schema>;` and its decoded type. */
-const namedSchema = (
+/** `export const <name> = <schema>;` and its decoded type of the same name. */
+const typedSchema = (
   name: string,
   schema: Printable,
 ): ReadonlyArray<Printable> => [
-  [exportDecl("const", `${name}Schema`), " = ", schema, ";"],
-  [exportDecl("type", name), " = ", S(`.Schema.Type<typeof ${name}Schema>;`)],
-  "",
-];
-
-const enumSchema = (field: EnumModel): ReadonlyArray<Printable> => [
-  [exportDecl("const", `${field.name}Schema`), " = ", S(".Number;")],
-  [exportDecl("type", field.name), " = number;"],
+  [exportDecl("const", name), " = ", schema, ";"],
+  [exportDecl("type", name), ` = typeof ${name}.Type;`],
   "",
 ];
 
@@ -167,26 +150,25 @@ const valueSchema = (
 
 const enumSchemaRef = (field: EnumFieldModel): Printable =>
   field.importedFrom === undefined
-    ? `${field.enumName}Schema`
-    : sym.effectValue(field.importedFrom, `${field.enumName}Schema`);
+    ? field.enumName
+    : sym.effectValue(field.importedFrom, field.enumName);
 
 const messageSchema = (
   field: MessageFieldModel,
   currentMessageName: string,
   recursiveEdges: ReadonlySet<string>,
-): Printable =>
-  field.importedFrom === undefined
-    ? recursiveEdges.has(`${currentMessageName}->${field.messageName}`)
-      ? [
-          S(".suspend((): "),
-          S(
-            `.Codec<unknown, unknown, never, never> => ${field.messageName}Schema)`,
-          ),
-        ]
-      : S(
-          `.suspend((): typeof ${field.messageName}Schema => ${field.messageName}Schema)`,
-        )
-    : sym.effectValue(field.importedFrom, `${field.messageName}Schema`);
+): Printable => {
+  const name = field.messageName;
+  if (field.importedFrom !== undefined) {
+    return sym.effectValue(field.importedFrom, name);
+  }
+  // Declaration order is not dependency order, so every local reference is
+  // deferred; a recursive edge must also annotate its type to break the
+  // cycle in inference.
+  return recursiveEdges.has(`${currentMessageName}->${name}`)
+    ? [S(".suspend((): "), S(`.Codec<${name}, unknown> => ${name})`)]
+    : S(`.suspend((): typeof ${name} => ${name})`);
+};
 
 const mapKeySchema = (
   type: Extract<FieldModel, { readonly kind: "map" }>["key"]["type"],

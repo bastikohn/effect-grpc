@@ -1,18 +1,17 @@
 import * as http2 from "node:http2";
-import type { ConnectRouter, Interceptor } from "@connectrpc/connect";
+import type { AddressInfo } from "node:net";
+import type { Interceptor } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
-import { Effect, Scope } from "effect";
+import { Effect, Layer, type Scope } from "effect";
 
-import * as MethodRegistry from "./GrpcMethodRegistry.js";
-import type { GrpcMethodRegistry } from "./GrpcMethodRegistry.js";
-import * as GrpcServerProtocol from "./GrpcServerProtocol.js";
+import * as GrpcServer from "./GrpcServer.js";
 
 /**
- * First-class TLS configuration for {@link serve} / {@link serveAll}. All
+ * First-class TLS configuration for {@link make} / {@link layer}. All
  * material is PEM-encoded. When present, the server terminates TLS itself via
  * `http2.createSecureServer`; when absent, it speaks plaintext h2c.
  */
-export interface GrpcServerTlsOptions {
+export interface TlsOptions {
   /** PEM private key for the server certificate. */
   readonly key: string | Buffer;
   /** PEM server certificate (chain). */
@@ -25,128 +24,100 @@ export interface GrpcServerTlsOptions {
   readonly clientCa?: string | Buffer;
 }
 
-export interface ServeOptions {
+export interface Options<
+  H extends GrpcServer.Handlers<any> = GrpcServer.Handlers<any>,
+> {
   readonly host: string;
+  /** The port to listen on; `0` picks a free one (see {@link Server.port}). */
   readonly port: number;
-  readonly routes: (router: ConnectRouter) => ConnectRouter | void;
-  readonly shutdownTimeoutMs?: number;
+  /** What to serve: `GrpcServer.handlers(...)` values, one per service. */
+  readonly services: ReadonlyArray<H>;
   /** Terminate TLS (and optionally require client certificates, i.e. mTLS). */
-  readonly tls?: GrpcServerTlsOptions;
+  readonly tls?: TlsOptions;
   /**
    * Native connect server interceptors, installed once for every service the
-   * server routes (health and reflection included) and run once per RPC —
+   * server serves (health and reflection included) and run once per RPC —
    * not per streamed message. The first interceptor sees a request first and
    * its response last. Values they attach with `request.contextValues` reach
-   * handlers through `GrpcServerContext.getContextValue`.
+   * handlers through `GrpcServer.CallContext.getContextValue`.
    */
   readonly interceptors?: ReadonlyArray<Interceptor>;
+  /**
+   * How long shutdown waits for open calls before destroying their
+   * sessions. Defaults to 5 seconds.
+   */
+  readonly shutdownTimeoutMs?: number;
 }
 
-export interface ServeAllService<R = never> {
-  readonly registry: GrpcMethodRegistry;
-  readonly handlers: Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R>;
+/** A listening server. */
+export interface Server {
+  readonly host: string;
+  /** The port actually bound — the one to dial when `port: 0` was asked for. */
+  readonly port: number;
 }
 
-export interface ServeAllOptions<
-  Services extends ReadonlyArray<ServeAllService<any>>,
-> extends Omit<ServeOptions, "routes"> {
-  readonly services: Services;
-}
-
-type ServiceRequirements<Services extends ReadonlyArray<ServeAllService<any>>> =
-  Services[number] extends ServeAllService<infer R> ? R : never;
-
-export const serveAll = <
-  const Services extends ReadonlyArray<ServeAllService<any>>,
->(
-  options: ServeAllOptions<Services>,
-): Effect.Effect<never, never, Scope.Scope | ServiceRequirements<Services>> =>
+/**
+ * Starts a native gRPC (HTTP/2) server for `services` and returns once it is
+ * listening. The server lives as long as the surrounding scope: closing it
+ * stops accepting connections and drains open calls. Handlers run in the
+ * context this effect is run in, which is where their requirements `R` are
+ * provided.
+ *
+ * Failing to bind (the port is taken, the certificate is unusable) is a
+ * defect: it is a deployment error, not something a caller recovers from.
+ */
+export const make = <H extends GrpcServer.Handlers<any>>(
+  options: Options<H>,
+): Effect.Effect<Server, never, Scope.Scope | GrpcServer.Requirements<H>> =>
   Effect.gen(function* () {
-    const maps = yield* Effect.forEach(
-      options.services,
-      (service) => service.handlers,
-    );
-    const { routes } = yield* GrpcServerProtocol.make({
-      registry: MethodRegistry.merge(
-        options.services.map((service) => service.registry),
-      ),
-      handlers: new Map(maps.flatMap((map) => [...map])),
-    });
-
-    return yield* serve({
-      host: options.host,
-      port: options.port,
-      shutdownTimeoutMs: options.shutdownTimeoutMs,
-      tls: options.tls,
-      interceptors: options.interceptors,
-      routes,
-    });
-  });
-
-export const serve = (
-  options: ServeOptions,
-): Effect.Effect<never, never, Scope.Scope> =>
-  Effect.gen(function* () {
+    const routes = yield* GrpcServer.toRoutes(options.services);
     const handler = connectNodeAdapter({
-      routes: (router) => {
-        options.routes(router);
-      },
+      routes,
       // connect wants a mutable array; copy so the caller's stays untouched.
       interceptors: [...(options.interceptors ?? [])],
     });
     const { server } = yield* Effect.acquireRelease(
-      Effect.promise(
-        () =>
-          new Promise<ListeningServer>((resolve, reject) => {
-            const sessions = new Set<http2.ServerHttp2Session>();
-            const server =
-              options.tls === undefined
-                ? http2.createServer(handler)
-                : http2.createSecureServer(
-                    secureServerOptions(options.tls),
-                    handler,
-                  );
-            server.on("session", (session) => {
-              sessions.add(session);
-              session.once("close", () => {
-                sessions.delete(session);
-              });
-            });
-            const onError = (error: Error) => {
-              server.off("listening", onListening);
-              reject(error);
-            };
-            const onListening = () => {
-              server.off("error", onError);
-              resolve({ server, sessions });
-            };
-            server.once("error", onError);
-            server.once("listening", onListening);
-            server.listen(options.port, options.host);
-          }),
-      ),
+      Effect.promise(() => listen(options, handler)),
       ({ server, sessions }) =>
-        Effect.promise(() => closeServer(server, sessions, options)),
+        Effect.promise(() =>
+          closeServer(server, sessions, options.shutdownTimeoutMs ?? 5_000),
+        ),
     );
+    const { port } = server.address() as AddressInfo;
+    const security =
+      options.tls === undefined
+        ? ""
+        : options.tls.clientCa === undefined
+          ? " (TLS)"
+          : " (mTLS)";
 
     yield* Effect.logInfo(
-      `gRPC server listening on ${options.host}:${options.port}${
-        options.tls === undefined
-          ? ""
-          : options.tls.clientCa === undefined
-            ? " (TLS)"
-            : " (mTLS)"
-      }`,
+      `gRPC server listening on ${options.host}:${port}${security}`,
     );
-    yield* Effect.never.pipe(
-      Effect.ensuring(
-        Effect.logInfo(
-          `gRPC server stopped on ${options.host}:${options.port}`,
-        ),
-      ),
+    yield* Effect.addFinalizer(() =>
+      Effect.logInfo(`gRPC server stopped on ${options.host}:${port}`),
     );
-    return server as never;
+    return { host: options.host, port };
   });
+
+/**
+ * {@link make} as a layer: the server runs for as long as the layer is alive,
+ * so `Layer.launch` makes it the whole program.
+ *
+ * ```ts
+ * const ServerLive = GrpcNodeServer.layer({
+ *   host: "0.0.0.0",
+ *   port: 50051,
+ *   services: [UserServiceLive, GrpcHealth.handlers],
+ * }).pipe(Layer.provide(GrpcHealth.layer));
+ *
+ * NodeRuntime.runMain(Layer.launch(ServerLive));
+ * ```
+ */
+export const layer = <H extends GrpcServer.Handlers<any>>(
+  options: Options<H>,
+): Layer.Layer<never, never, GrpcServer.Requirements<H>> =>
+  Layer.effectDiscard(make(options));
 
 type NodeHttp2Server = http2.Http2Server | http2.Http2SecureServer;
 
@@ -156,14 +127,42 @@ interface ListeningServer {
   readonly sessions: ReadonlySet<http2.ServerHttp2Session>;
 }
 
+/** Binds the server, resolving once it listens and rejecting if it cannot. */
+const listen = (
+  options: Pick<Options, "host" | "port" | "tls">,
+  handler: ReturnType<typeof connectNodeAdapter>,
+) =>
+  new Promise<ListeningServer>((resolve, reject) => {
+    const sessions = new Set<http2.ServerHttp2Session>();
+    const server =
+      options.tls === undefined
+        ? http2.createServer(handler)
+        : http2.createSecureServer(secureServerOptions(options.tls), handler);
+    server.on("session", (session) => {
+      sessions.add(session);
+      session.once("close", () => {
+        sessions.delete(session);
+      });
+    });
+    const onError = (error: Error) => {
+      server.off("listening", onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      resolve({ server, sessions });
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(options.port, options.host);
+  });
+
 /**
  * Maps the first-class TLS options onto Node's secure-server options.
  * `clientCa` switches on mutual TLS: request a client certificate and reject
  * handshakes whose certificate does not chain to the given CA.
  */
-const secureServerOptions = (
-  tls: GrpcServerTlsOptions,
-): http2.SecureServerOptions => ({
+const secureServerOptions = (tls: TlsOptions): http2.SecureServerOptions => ({
   key: tls.key,
   cert: tls.cert,
   ...(tls.clientCa !== undefined
@@ -174,7 +173,7 @@ const secureServerOptions = (
 const closeServer = (
   server: NodeHttp2Server,
   sessions: ReadonlySet<http2.ServerHttp2Session>,
-  options: ServeOptions,
+  shutdownTimeoutMs: number,
 ) =>
   new Promise<void>((resolve) => {
     let resolved = false;
@@ -191,7 +190,7 @@ const closeServer = (
         }
       }
       resolveOnce();
-    }, options.shutdownTimeoutMs ?? 5_000);
+    }, shutdownTimeoutMs);
     forceDestroy.unref();
 
     for (const session of sessions) {

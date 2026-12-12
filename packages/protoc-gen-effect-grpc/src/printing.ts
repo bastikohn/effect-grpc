@@ -1,8 +1,5 @@
 import type { Printable } from "@bufbuild/protoplugin";
 
-import * as sym from "./symbols.js";
-import type { MethodTypeModel } from "./types.js";
-
 /**
  * The printable protoplugin's `GeneratedFile.export()` returns, built directly
  * so emitters stay pure functions from model to printables. Every exported
@@ -23,12 +20,3 @@ export const joinPrintables = (
   separator: string,
 ): Printable =>
   items.flatMap((item, index) => (index === 0 ? [item] : [separator, item]));
-
-/**
- * A method input/output type in a type position: local declarations print
- * their name, imported ones a type-only import symbol.
- */
-export const methodTypeRef = (type: MethodTypeModel): Printable =>
-  type.importedFrom === undefined
-    ? type.name
-    : sym.effectType(type.importedFrom, type.name);

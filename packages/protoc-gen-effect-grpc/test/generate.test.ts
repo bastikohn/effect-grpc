@@ -27,11 +27,10 @@ import { describe, expect, it } from "vitest";
 import { plugin } from "../src/pluginDefinition.js";
 
 describe("plugin fixture", () => {
-  // The snapshot pins the whole emission for all four method kinds; the
-  // assertions name the two decisions a reader cannot infer from it — the
-  // annotated `Schema.suspend` recursive edge, and that the server path
-  // routes through `handlersEffect` rather than Effect RPC.
-  it("generates schemas, registry, client, and server glue", () => {
+  // The snapshot pins the whole emission for all four method kinds: call
+  // kinds come from the descriptor, so the service definition reads the same
+  // for each, and no server code is generated at all.
+  it("generates schemas, a service definition, and a client", () => {
     const response = plugin.run(
       fixtureRequest(undefined, {
         extraMethods: [
@@ -60,12 +59,11 @@ describe("plugin fixture", () => {
 
     const content = response.file[0]?.content;
     expect(content).toContain(
-      "user: Schema.optional(Schema.suspend((): typeof UserSchema => UserSchema))",
+      "user: Schema.optional(Schema.suspend((): typeof User => User))",
     );
-    expect(content).toContain("GrpcServerProtocol.handlersEffect<R>({");
-    expect(content).not.toContain("Rpc.make(");
-    expect(content).not.toContain("RpcGroup");
-    expect(content).not.toContain("effect/unstable/rpc");
+    expect(content).toContain(
+      "export const UserService = GrpcService.make(UserService$1, {",
+    );
     expect(content).toMatchSnapshot();
   });
 
@@ -74,12 +72,12 @@ describe("plugin fixture", () => {
 
     const content = response.file[0]?.content;
     expect(content).toContain(
-      "export const GetUserRequestSchema = GrpcSchema.Empty;",
+      "export const GetUserRequest = GrpcSchema.Empty;",
     );
     expect(content).toContain(
-      "export type GetUserRequest = Schema.Schema.Type<typeof GetUserRequestSchema>;",
+      "export type GetUserRequest = typeof GetUserRequest.Type;",
     );
-    expect(content).toContain("export const UserSchema = GrpcSchema.Empty;");
+    expect(content).toContain("export const User = GrpcSchema.Empty;");
   });
 
   it("emits the annotated Schema.suspend for a recursive self-edge", () => {
@@ -92,14 +90,14 @@ describe("plugin fixture", () => {
     );
 
     // A cyclic edge must break the type recursion with an explicit annotation
-    // rather than the self-referential `typeof GetUserRequestSchema` form.
+    // rather than the self-referential `typeof GetUserRequest` form. The
+    // encoded side stays `unknown`: it is a protobuf-es message whose shape
+    // may differ from the decoded one (e.g. a Timestamp field).
     const content = response.file[0]?.content;
     expect(content).toContain(
-      "next: Schema.optional(Schema.suspend((): Schema.Codec<unknown, unknown, never, never> => GetUserRequestSchema))",
+      "next: Schema.optional(Schema.suspend((): Schema.Codec<GetUserRequest, unknown> => GetUserRequest))",
     );
-    expect(content).not.toContain(
-      "Schema.suspend((): typeof GetUserRequestSchema",
-    );
+    expect(content).not.toContain("Schema.suspend((): typeof GetUserRequest");
   });
 
   it("aliases colliding same-name imports from another package", () => {
@@ -137,13 +135,17 @@ describe("plugin fixture", () => {
 
     const content = response.file[0]?.content;
     // Local declarations keep their names...
-    expect(content).toContain("export const UserSchema = Schema.Struct({");
+    expect(content).toContain(
+      "export class User extends Schema.Opaque<User>()(",
+    );
     // ...and every foreign same-name import is aliased.
-    expect(content).toContain("UserSchema as UserSchema$1");
-    expect(content).toContain("import type { User as User$1 }");
-    expect(content).toContain("friend: Schema.optional(UserSchema$1)");
-    expect(content).toContain("successSchema: UserSchema$1,");
-    expect(content).toContain("Effect.Effect<User$1, UserServiceClientError>");
+    expect(content).toContain(
+      'import { User as User$1 } from "./other_effect_grpc.js";',
+    );
+    expect(content).toContain("friend: Schema.optional(User$1)");
+    expect(content).toContain(
+      "getUser: { input: GetUserRequest, output: User$1 },",
+    );
   });
 
   it("generates a real plugin response from descriptor input", () => {
@@ -151,7 +153,9 @@ describe("plugin fixture", () => {
 
     expect(response.file).toHaveLength(1);
     expect(response.file[0]?.name).toBe("demo/v1/user_service_effect_grpc.ts");
-    expect(response.file[0]?.content).toContain("UserServiceGrpcRegistry");
+    expect(response.file[0]?.content).toContain(
+      'export class UserServiceClient extends Context.Service<UserServiceClient, GrpcClient.Client<typeof UserService>>()("demo.v1.UserService/Client") {',
+    );
     // protoplugin's standard preamble, above the import block.
     expect(response.file[0]?.content).toMatch(
       /^\/\/ @generated by protoc-gen-effect-grpc /,
@@ -209,10 +213,7 @@ describe("plugin fixture", () => {
     );
 
     expect(response.file[0]?.content).toContain(
-      "export const Grpc$GoogleProtobufEmptySchema = GrpcSchema.Empty;",
-    );
-    expect(response.file[0]?.content).toContain(
-      "payloadSchema: Grpc$GoogleProtobufEmptySchema",
+      "getUser: { input: GrpcSchema.Empty, output: GrpcSchema.Empty },",
     );
   });
 
@@ -233,16 +234,7 @@ describe("plugin fixture", () => {
     );
 
     expect(response.file[0]?.content).toContain(
-      "export const Grpc$GoogleProtobufDurationSchema = GrpcSchema.Duration;",
-    );
-    expect(response.file[0]?.content).toContain(
-      "export const Grpc$GoogleProtobufBoolValueSchema = GrpcSchema.BoolValue;",
-    );
-    expect(response.file[0]?.content).toContain(
-      "payloadSchema: Grpc$GoogleProtobufBoolValueSchema",
-    );
-    expect(response.file[0]?.content).toContain(
-      "successSchema: Grpc$GoogleProtobufDurationSchema",
+      "getUser: { input: GrpcSchema.BoolValue, output: GrpcSchema.Duration },",
     );
   });
 
@@ -313,7 +305,7 @@ describe("plugin fixture", () => {
     );
 
     expect(response.file[0]?.content).toContain(
-      "states: Schema.Record(Schema.String, KindSchema)",
+      "states: Schema.Record(Schema.String, Kind)",
     );
   });
 
@@ -346,7 +338,7 @@ describe("plugin fixture", () => {
     );
 
     expect(response.file[0]?.content).toContain(
-      'Schema.Struct({ case: Schema.Literal("kind"), value: KindSchema })',
+      'Schema.Struct({ case: Schema.Literal("kind"), value: Kind })',
     );
   });
 
@@ -393,44 +385,17 @@ describe("plugin fixture", () => {
   });
 });
 
-describe("streaming methods", () => {
-  it("generates the direct bridge for client-streaming and bidi methods", () => {
-    const response = plugin.run(
-      fixtureRequest([], {
-        extraMethods: [
-          create(MethodDescriptorProtoSchema, {
-            name: "UploadUsers",
-            inputType: ".demo.v1.User",
-            outputType: ".demo.v1.GetUserResponse",
-            clientStreaming: true,
-          }),
-          create(MethodDescriptorProtoSchema, {
-            name: "ChatUsers",
-            inputType: ".demo.v1.User",
-            outputType: ".demo.v1.User",
-            clientStreaming: true,
-            serverStreaming: true,
-          }),
-        ],
-      }),
-    );
-
-    const content = response.file[0]?.content;
-    expect(content).toContain(
-      'invoker.clientStream("demo.v1.UserService/UploadUsers"',
-    );
-    expect(content).toContain(
-      'invoker.bidiStream("demo.v1.UserService/ChatUsers"',
-    );
-    expect(content).not.toContain("effect/unstable/rpc");
-    expect(content).toContain("GrpcServerProtocol.handlersEffect");
-    // Generated code no longer touches Effect RPC on either side: the client
-    // depends on the GrpcInvoker seam, the server on handlersEffect.
-    expect(content).toContain(
-      "const invoker = yield* GrpcInvoker.GrpcInvoker;",
-    );
-    expect(content).not.toContain("RpcClient");
-    expect(content).not.toContain("GrpcClientProtocol");
+describe("name collisions", () => {
+  it("fails fast when a message shares a generated client's name", () => {
+    expect(() =>
+      plugin.run(
+        fixtureRequest(undefined, {
+          extraMessages: [
+            create(DescriptorProtoSchema, { name: "UserServiceClient" }),
+          ],
+        }),
+      ),
+    ).toThrow("the generated name UserServiceClient is declared twice");
   });
 });
 
@@ -440,6 +405,7 @@ const fixtureRequest = (
     readonly dependency?: ReadonlyArray<string>;
     readonly enumType?: ReadonlyArray<EnumDescriptorProto>;
     readonly extraFiles?: ReadonlyArray<FileDescriptorProto>;
+    readonly extraMessages?: ReadonlyArray<DescriptorProto>;
     readonly extraMethods?: ReadonlyArray<MethodDescriptorProto>;
     readonly requestNestedEnums?: ReadonlyArray<EnumDescriptorProto>;
     readonly requestNestedTypes?: ReadonlyArray<DescriptorProto>;
@@ -493,6 +459,7 @@ const fixtureRequest = (
                   field("count", 3, FieldDescriptorProto_Type.INT32),
                 ],
           }),
+          ...(options?.extraMessages ?? []),
         ],
         service: [
           create(ServiceDescriptorProtoSchema, {

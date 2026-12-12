@@ -1,7 +1,7 @@
 import type { Interceptor } from "@connectrpc/connect";
 import { Context, type Duration, Effect, Layer, Ref, Schedule } from "effect";
 
-import * as GrpcClientProtocol from "./GrpcClientProtocol.js";
+import * as GrpcClient from "./GrpcClient.js";
 import * as GrpcMetadata from "./GrpcMetadata.js";
 
 /**
@@ -29,16 +29,16 @@ export const bearerMetadata = (token: string): GrpcMetadata.GrpcMetadata =>
 /**
  * A connect `Interceptor` that attaches `authorization: Bearer <token>` to
  * every outgoing call, resolving the token per request from an arbitrary
- * source. Like {@link GrpcClientProtocol.metadataInterceptor}, the resolved
+ * source. Like {@link GrpcClient.metadataInterceptor}, the resolved
  * header is a default: a per-call `authorization` header wins.
  *
- * Pass the result via `interceptors` on {@link GrpcClientProtocol.layer} or
- * {@link GrpcClientProtocol.makeTransport}.
+ * Pass the result via `interceptors` on `GrpcNodeClient.layerProtocol` or
+ * `GrpcNodeClient.makeTransport`.
  */
 export const bearerInterceptorFrom = <R>(
   token: Effect.Effect<string, never, R>,
 ): Effect.Effect<Interceptor, never, R> =>
-  GrpcClientProtocol.metadataInterceptor(Effect.map(token, bearerMetadata));
+  GrpcClient.metadataInterceptor(Effect.map(token, bearerMetadata));
 
 /**
  * {@link bearerInterceptorFrom} wired to the {@link BearerToken} service: the

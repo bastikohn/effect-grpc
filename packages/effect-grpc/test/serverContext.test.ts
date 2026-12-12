@@ -3,53 +3,76 @@ import type { HandlerContext } from "@connectrpc/connect";
 import { Deferred, Effect, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
-import type { GrpcServerContext } from "../src/CodegenSupport.js";
-import type { GrpcMethodEntry } from "../src/GrpcMethodRegistry.js";
-import * as GrpcServerProtocol from "../src/GrpcServerProtocol.js";
+import type * as GrpcServer from "../src/GrpcServer.js";
+import type { MethodKind } from "../src/GrpcService.js";
 import {
-  captureImplementation,
   handlerContext,
-  methodEntries,
+  messages,
+  serverMethods,
+  settle,
 } from "./support/serverHarness.js";
-
-const {
-  unary: unaryEntry,
-  serverStreaming: serverStreamingEntry,
-  clientStreaming: clientStreamingEntry,
-  bidiStreaming: bidiStreamingEntry,
-} = methodEntries("demo.v1.ContextService");
+import { TestService, testHandlers } from "./support/testService.js";
 
 const requestIdKey = createContextKey<string | undefined>(undefined, {
   description: "request id",
 });
 
-describe("GrpcServerContext", () => {
-  it.each([
-    unaryEntry,
-    serverStreamingEntry,
-    clientStreamingEntry,
-    bidiStreamingEntry,
-  ])(
-    "delivers method identity, metadata, the call signal and typed values to a $kind handler",
-    async (entry) => {
-      const values = createContextValues().set(requestIdKey, "req-1");
+/**
+ * Serves `method` with a handler that runs `observe` on its call context and
+ * answers "ok", then returns a function making one call with a given connect
+ * context — a message or a request stream, whichever the kind takes.
+ */
+const callWith = (
+  method: keyof typeof TestService.methods,
+  observe: (context: GrpcServer.CallContext) => Effect.Effect<void>,
+) => {
+  const ok = (context: GrpcServer.CallContext) =>
+    observe(context).pipe(Effect.as("ok"));
+  const kind: MethodKind = TestService.methods[method].kind;
+  return serverMethods(
+    testHandlers({
+      get: (_request, context) => ok(context),
+      watch: (_request, context) => Stream.fromEffect(ok(context)),
+      upload: (_requests, context) => ok(context),
+      chat: (_requests, context) => Stream.fromEffect(ok(context)),
+    }),
+  ).pipe(
+    Effect.map(
+      (methods) => (context: HandlerContext) =>
+        settle(
+          methods[method]!(
+            kind === "unary" || kind === "server_streaming"
+              ? { value: "1" }
+              : messages("1"),
+            context,
+          ),
+        ),
+    ),
+  );
+};
+
+describe("GrpcServer.CallContext", () => {
+  it.each(["get", "watch", "upload", "chat"] as const)(
+    "delivers method identity, metadata, the call signal and typed values to %s",
+    async (name) => {
       const context = handlerContext({
         headers: new Headers({ "X-Demo": "42" }),
-        values,
+        values: createContextValues().set(requestIdKey, "req-1"),
       });
 
       const seen = await Effect.runPromise(
         Effect.gen(function* () {
-          const seen = yield* Deferred.make<GrpcServerContext>();
-          const implementation = yield* implementationOf(entry, (context) =>
-            Deferred.succeed(seen, context).pipe(Effect.as({ ok: true })),
+          const seen = yield* Deferred.make<GrpcServer.CallContext>();
+          const call = yield* callWith(name, (context) =>
+            Deferred.succeed(seen, context),
           );
-          yield* drive(implementation, entry, context);
+          yield* call(context);
           return yield* Deferred.await(seen);
         }),
       );
 
-      expect(seen.method).toEqual({ tag: entry.tag, kind: entry.kind });
+      const { kind, name: fullName } = TestService.methods[name];
+      expect(seen.method).toEqual({ name: fullName, kind });
       expect(seen.metadata).toEqual([["x-demo", "42"]]);
       expect(seen.signal).toBe(context.signal);
       expect(seen.getContextValue(requestIdKey)).toBe("req-1");
@@ -58,55 +81,50 @@ describe("GrpcServerContext", () => {
 
   it("reads the remaining deadline live, clamping an elapsed budget to zero", async () => {
     let remaining: number | undefined = 1_000;
-    const context = handlerContext({ timeoutMs: () => remaining });
-    const noDeadline = handlerContext();
+    const reads: Array<number | undefined> = [];
 
-    const reads = await Effect.runPromise(
+    await Effect.runPromise(
       Effect.gen(function* () {
-        const implementation = yield* implementationOf(unaryEntry, (context) =>
-          // The response is JSON-encoded, so "no deadline" travels as `null`.
+        const call = yield* callWith("get", (context) =>
           Effect.sync(() => {
-            const first = context.remainingTimeoutMs() ?? null;
+            reads.push(context.remainingTimeoutMs());
             remaining = 250;
-            const second = context.remainingTimeoutMs() ?? null;
+            reads.push(context.remainingTimeoutMs());
             remaining = -5;
-            const third = context.remainingTimeoutMs() ?? null;
-            return { first, second, third };
+            reads.push(context.remainingTimeoutMs());
           }),
         );
-        const withDeadline = yield* drive(implementation, unaryEntry, context);
-        const without = yield* drive(implementation, unaryEntry, noDeadline);
-        return { withDeadline, without };
+        yield* call(handlerContext({ timeoutMs: () => remaining }));
+        yield* call(handlerContext());
       }),
     );
 
-    expect(reads.withDeadline).toEqual({ first: 1_000, second: 250, third: 0 });
-    expect(reads.without).toEqual({ first: null, second: null, third: null });
+    expect(reads).toEqual([1_000, 250, 0, undefined, undefined, undefined]);
   });
 
   it("answers an unset key with its default and keeps same-description keys apart", async () => {
     const keyA = createContextKey("a-default", { description: "shared" });
     const keyB = createContextKey("b-default", { description: "shared" });
-    const values = createContextValues().set(keyA, "a-set");
+    let read: unknown;
 
-    const read = await Effect.runPromise(
+    await Effect.runPromise(
       Effect.gen(function* () {
-        const implementation = yield* implementationOf(unaryEntry, (context) =>
-          Effect.succeed({
-            a: context.getContextValue(keyA),
-            b: context.getContextValue(keyB),
-            requestId: context.getContextValue(requestIdKey) ?? null,
+        const call = yield* callWith("get", (context) =>
+          Effect.sync(() => {
+            read = {
+              a: context.getContextValue(keyA),
+              b: context.getContextValue(keyB),
+              requestId: context.getContextValue(requestIdKey),
+            };
           }),
         );
-        return yield* drive(
-          implementation,
-          unaryEntry,
-          handlerContext({ values }),
+        yield* call(
+          handlerContext({ values: createContextValues().set(keyA, "a-set") }),
         );
       }),
     );
 
-    expect(read).toEqual({ a: "a-set", b: "b-default", requestId: null });
+    expect(read).toEqual({ a: "a-set", b: "b-default", requestId: undefined });
   });
 
   it("keeps concurrent calls' stores, signals, metadata and budgets apart", async () => {
@@ -120,40 +138,29 @@ describe("GrpcServerContext", () => {
       timeoutMs: () => 200,
       values: createContextValues().set(requestIdKey, "req-second"),
     });
+    const contexts: Array<GrpcServer.CallContext> = [];
 
-    const seen = await Effect.runPromise(
+    await Effect.runPromise(
       Effect.gen(function* () {
-        // Both handlers observe their context, then wait for each other before
-        // completing, so the two calls are provably in flight at once.
+        // Both handlers observe their context, then wait for each other
+        // before completing, so the two calls are provably in flight at once.
         const arrived = yield* Deferred.make<void>();
-        const contexts: Array<GrpcServerContext> = [];
-        const implementation = yield* implementationOf(
-          serverStreamingEntry,
-          (context) =>
-            Effect.gen(function* () {
-              if (contexts.push(context) === 2) {
-                yield* Deferred.succeed(arrived, undefined);
-              }
-              yield* Deferred.await(arrived);
-              return context.getContextValue(requestIdKey);
-            }),
+        const call = yield* callWith("watch", (context) =>
+          Effect.gen(function* () {
+            if (contexts.push(context) === 2) {
+              yield* Deferred.succeed(arrived, undefined);
+            }
+            yield* Deferred.await(arrived);
+          }),
         );
-        const ids = yield* Effect.all(
-          [
-            drive(implementation, serverStreamingEntry, first),
-            drive(implementation, serverStreamingEntry, second),
-          ],
-          { concurrency: "unbounded" },
-        );
-        return { ids, contexts };
+        yield* Effect.all([call(first), call(second)], {
+          concurrency: "unbounded",
+        });
       }),
     );
 
-    expect(seen.ids).toEqual([["req-first"], ["req-second"]]);
     const byId = (id: string) =>
-      seen.contexts.find(
-        (context) => context.getContextValue(requestIdKey) === id,
-      )!;
+      contexts.find((context) => context.getContextValue(requestIdKey) === id)!;
     expect(byId("req-first").signal).toBe(first.signal);
     expect(byId("req-second").signal).toBe(second.signal);
     expect(byId("req-first").metadata).toEqual([["x-call", "first"]]);
@@ -163,98 +170,37 @@ describe("GrpcServerContext", () => {
   });
 
   it("lets nothing survive from one call into the next", async () => {
-    const read = await Effect.runPromise(
+    const reads: Array<unknown> = [];
+
+    await Effect.runPromise(
       Effect.gen(function* () {
-        const implementation = yield* implementationOf(unaryEntry, (context) =>
-          Effect.succeed({
-            requestId: context.getContextValue(requestIdKey) ?? null,
-            metadata: context.metadata,
-            remaining: context.remainingTimeoutMs() ?? null,
+        const call = yield* callWith("get", (context) =>
+          Effect.sync(() => {
+            reads.push({
+              requestId: context.getContextValue(requestIdKey),
+              metadata: context.metadata,
+              remaining: context.remainingTimeoutMs(),
+            });
           }),
         );
-        const primed = yield* drive(
-          implementation,
-          unaryEntry,
+        yield* call(
           handlerContext({
             headers: { "x-call": "primed" },
             timeoutMs: () => 50,
             values: createContextValues().set(requestIdKey, "req-primed"),
           }),
         );
-        const fresh = yield* drive(
-          implementation,
-          unaryEntry,
-          handlerContext(),
-        );
-        return { primed, fresh };
+        yield* call(handlerContext());
       }),
     );
 
-    expect(read.primed).toEqual({
-      requestId: "req-primed",
-      metadata: [["x-call", "primed"]],
-      remaining: 50,
-    });
-    expect(read.fresh).toEqual({
-      requestId: null,
-      metadata: [],
-      remaining: null,
-    });
+    expect(reads).toEqual([
+      {
+        requestId: "req-primed",
+        metadata: [["x-call", "primed"]],
+        remaining: 50,
+      },
+      { requestId: undefined, metadata: [], remaining: undefined },
+    ]);
   });
 });
-
-type Method = (
-  request: unknown,
-  context: HandlerContext,
-) => Promise<unknown> | AsyncIterable<unknown>;
-
-/**
- * A single-method server whose handler runs `observe` on its context and
- * answers with the result: as the response value for effect-shaped kinds, as
- * the only streamed element for stream-shaped kinds.
- */
-const implementationOf = (
-  entry: GrpcMethodEntry,
-  observe: (context: GrpcServerContext) => Effect.Effect<unknown>,
-) =>
-  GrpcServerProtocol.make({
-    registry: new Map([[entry.tag, entry]]),
-    handlers: new Map([
-      [
-        entry.tag,
-        {
-          kind: entry.kind,
-          handler: (_input: unknown, context: GrpcServerContext) =>
-            entry.kind === "unary" || entry.kind === "client-streaming"
-              ? observe(context)
-              : Stream.fromEffect(observe(context)),
-        } as GrpcServerProtocol.GrpcHandler,
-      ],
-    ]),
-  }).pipe(
-    Effect.map(
-      ({ routes }) => captureImplementation(routes)[entry.localName] as Method,
-    ),
-  );
-
-/** Calls the method the way connect would and collects its response(s). */
-const drive = (
-  method: Method,
-  entry: GrpcMethodEntry,
-  context: HandlerContext,
-): Effect.Effect<unknown> =>
-  Effect.promise(async () => {
-    const request =
-      entry.kind === "unary" || entry.kind === "server-streaming"
-        ? { id: "1" }
-        : (async function* () {
-            yield { id: "1" };
-          })();
-    const response = method(request, context);
-    if (Symbol.asyncIterator in response) {
-      const values: Array<unknown> = [];
-      for await (const value of response) values.push(value);
-      return values;
-    }
-    return response;
-  });

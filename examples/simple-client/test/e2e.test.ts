@@ -10,22 +10,20 @@ import { Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
-  GrpcClientProtocol,
   GrpcNodeServer,
+  GrpcServer,
   GrpcStatusError,
 } from "@effect-grpc/effect-grpc";
 import {
+  UserService,
   UserServiceClient,
-  UserServiceClientLayer,
-  UserServiceGrpcRegistry,
-  UserServiceHandlers,
-  type UserServiceClientService,
-  type UserServiceImplementation,
 } from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
 
-import { freePort, withServer as serve } from "./support.ts";
+import { protocol, withServer as serve } from "./support.ts";
 
-const defaultImplementation: UserServiceImplementation = {
+type Implementation = GrpcServer.Implementation<typeof UserService>;
+
+const defaultImplementation: Implementation = {
   getUser: (request) =>
     request.id === "missing"
       ? Effect.fail(GrpcStatusError.notFound(`User not found: ${request.id}`))
@@ -110,7 +108,7 @@ describe("simple demo e2e", () => {
           yield* Deferred.make<ReadonlyArray<readonly [string, unknown]>>();
         const seenTrace = yield* Deferred.make<string>();
         const clientTrace = yield* Deferred.make<string>();
-        const implementation: UserServiceImplementation = {
+        const implementation: Implementation = {
           ...defaultImplementation,
           getUser: (request, context) =>
             Effect.gen(function* () {
@@ -406,7 +404,7 @@ describe("simple demo e2e", () => {
         ...defaultImplementation,
         getUser: () => hanging,
       }),
-      call: (client: UserServiceClientService) =>
+      call: (client: UserServiceClient["Service"]) =>
         client.getUser({ id: "hang" }),
     },
     "server stream": {
@@ -414,7 +412,7 @@ describe("simple demo e2e", () => {
         ...defaultImplementation,
         watchUsers: () => Stream.fromEffect(hanging),
       }),
-      call: (client: UserServiceClientService) =>
+      call: (client: UserServiceClient["Service"]) =>
         client.watchUsers({ tenantId: "demo", count: 1 }).pipe(Stream.runDrain),
     },
   } as const;
@@ -492,7 +490,7 @@ describe("simple demo e2e", () => {
       Effect.gen(function* () {
         const cancelStarted = yield* Deferred.make<void>();
         const cancelFinalized = yield* Deferred.make<void>();
-        const implementation: UserServiceImplementation = {
+        const implementation: Implementation = {
           getUser: (request) =>
             request.id.startsWith("missing-")
               ? Effect.fail(
@@ -614,29 +612,21 @@ describe("simple demo e2e", () => {
         Effect.gen(function* () {
           const started = yield* Deferred.make<void>();
           const serverScope = yield* Scope.make();
-          const port = yield* freePort;
-
-          const implementation: UserServiceImplementation = {
-            ...defaultImplementation,
-            watchUsers: () =>
-              Stream.fromEffect(Deferred.succeed(started, undefined)).pipe(
-                Stream.drain,
-                Stream.concat(Stream.never),
-              ),
-          };
-
-          yield* GrpcNodeServer.serveAll({
+          const { port } = yield* GrpcNodeServer.make({
             host: "127.0.0.1",
-            port,
+            port: 0,
             shutdownTimeoutMs: 20,
             services: [
-              {
-                registry: UserServiceGrpcRegistry,
-                handlers: UserServiceHandlers(implementation),
-              },
+              GrpcServer.handlers(UserService, {
+                ...defaultImplementation,
+                watchUsers: () =>
+                  Stream.fromEffect(Deferred.succeed(started, undefined)).pipe(
+                    Stream.drain,
+                    Stream.concat(Stream.never),
+                  ),
+              }),
             ],
-          }).pipe(Effect.forkScoped, Scope.provide(serverScope));
-          yield* Effect.sleep("50 millis");
+          }).pipe(Scope.provide(serverScope));
 
           yield* Effect.gen(function* () {
             const client = yield* UserServiceClient;
@@ -647,9 +637,7 @@ describe("simple demo e2e", () => {
             yield* Scope.close(serverScope, Exit.void).pipe(
               Effect.timeout("1 second"),
             );
-          }).pipe(
-            Effect.provide(clientLayer(new URL(`http://127.0.0.1:${port}`))),
-          );
+          }).pipe(Effect.provide(clientLayer(`http://127.0.0.1:${port}`)));
         }),
       ),
     );
@@ -657,35 +645,23 @@ describe("simple demo e2e", () => {
 });
 
 const withServer = <A, E, R>(
-  use: (baseUrl: URL) => Effect.Effect<A, E, R>,
-  options?: {
-    readonly implementation?: UserServiceImplementation;
-  },
+  use: (baseUrl: string) => Effect.Effect<A, E, R>,
+  options?: { readonly implementation?: Implementation },
 ): Effect.Effect<A, E, R> =>
   serve(
     {
       services: [
-        {
-          registry: UserServiceGrpcRegistry,
-          handlers: UserServiceHandlers(
-            options?.implementation ?? defaultImplementation,
-          ),
-        },
+        GrpcServer.handlers(
+          UserService,
+          options?.implementation ?? defaultImplementation,
+        ),
       ],
     },
     use,
   );
 
-const clientLayer = (baseUrl: URL) =>
-  UserServiceClientLayer.pipe(
-    Layer.provide(
-      GrpcClientProtocol.layer({
-        baseUrl: baseUrl.toString().replace(/\/$/, ""),
-        defaultTimeoutMs: 1_000,
-        registry: UserServiceGrpcRegistry,
-      }),
-    ),
-  );
+const clientLayer = (baseUrl: string) =>
+  UserServiceClient.layer.pipe(Layer.provide(protocol(baseUrl)));
 
 const otelTestLayer = (provider: BasicTracerProvider) =>
   OtelTracer.layerWithoutOtelTracer.pipe(

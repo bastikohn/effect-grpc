@@ -4,28 +4,22 @@ import { Effect, Layer, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
-  GrpcClientProtocol,
   GrpcHealth,
-  GrpcInvoker,
-  GrpcMethodRegistry,
-  GrpcNodeServer,
   GrpcReflection,
+  GrpcServer,
+  type GrpcStatusError,
 } from "@effect-grpc/effect-grpc";
-import {
-  UserServiceGrpcRegistry,
-  UserServiceHandlers,
-  type UserServiceImplementation,
-} from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
+import { UserService } from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
 
-import { freePort } from "./support.ts";
+import { protocol, withServer } from "./support.ts";
 
-const implementation: UserServiceImplementation = {
+const UserServiceLive = GrpcServer.handlers(UserService, {
   getUser: (request) =>
     Effect.succeed({
       user: { id: request.id, name: `User ${request.id}` },
     }),
   watchUsers: () => Stream.empty,
-};
+});
 
 const decodeFileName = (bytes: Uint8Array): string =>
   fromBinary(FileDescriptorProtoSchema, bytes).name;
@@ -140,7 +134,7 @@ const descriptorNames = (
 const firstResponse = (
   responses: Stream.Stream<
     GrpcReflection.ServerReflectionResponse,
-    GrpcReflection.ReflectionClientError
+    GrpcStatusError.GrpcStatusError
   >,
 ) =>
   Stream.take(responses, 1).pipe(
@@ -154,49 +148,19 @@ const firstResponse = (
     }),
   );
 
-const clientRegistry: GrpcMethodRegistry.GrpcMethodRegistry = new Map([
-  ...UserServiceGrpcRegistry,
-  ...GrpcHealth.HealthGrpcRegistry,
-  ...GrpcReflection.ReflectionGrpcRegistry,
-]);
-
 const withReflectionServer = <A, E>(
-  use: Effect.Effect<
-    A,
-    E,
-    GrpcReflection.ReflectionClient | GrpcInvoker.GrpcInvoker
-  >,
-): Effect.Effect<A, E> =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const port = yield* freePort;
-      const services = [
-        {
-          registry: UserServiceGrpcRegistry,
-          handlers: UserServiceHandlers(implementation),
-        },
-        GrpcHealth.service,
-      ] as const;
-
-      yield* GrpcNodeServer.serveAll({
-        host: "127.0.0.1",
-        port,
-        services: [...services, GrpcReflection.service(services)],
-      }).pipe(Effect.provide(GrpcHealth.layer), Effect.forkScoped);
-      yield* Effect.sleep("50 millis");
-
-      const protocol = GrpcClientProtocol.layer({
-        baseUrl: `http://127.0.0.1:${port}`,
-        defaultTimeoutMs: 1_000,
-        registry: clientRegistry,
-      });
-      return yield* use.pipe(
+  use: Effect.Effect<A, E, GrpcReflection.ReflectionClient>,
+): Effect.Effect<A, E> => {
+  const services = [UserServiceLive, GrpcHealth.handlers];
+  return withServer(
+    { services: [...services, GrpcReflection.handlers(services)] },
+    (baseUrl) =>
+      use.pipe(
         Effect.provide(
-          Layer.mergeAll(
-            GrpcReflection.ReflectionClientLayer.pipe(Layer.provide(protocol)),
-            protocol,
+          GrpcReflection.ReflectionClient.layer.pipe(
+            Layer.provide(protocol(baseUrl)),
           ),
         ),
-      );
-    }),
-  );
+      ),
+  ).pipe(Effect.provide(GrpcHealth.layer));
+};

@@ -8,11 +8,9 @@ import {
   SubscriptionRef,
 } from "effect";
 
-import type * as CodegenSupport from "./CodegenSupport.js";
-import * as GrpcInvoker from "./GrpcInvoker.js";
-import type * as GrpcMethodRegistry from "./GrpcMethodRegistry.js";
-import type { ServeAllService } from "./GrpcNodeServer.js";
-import * as GrpcServerProtocol from "./GrpcServerProtocol.js";
+import * as GrpcClient from "./GrpcClient.js";
+import * as GrpcServer from "./GrpcServer.js";
+import * as GrpcService from "./GrpcService.js";
 import * as GrpcStatusError from "./GrpcStatusError.js";
 import * as HealthPb from "./internal/healthPb.js";
 
@@ -21,14 +19,14 @@ import * as HealthPb from "./internal/healthPb.js";
  * https://github.com/grpc/grpc/blob/master/doc/health-checking.md.
  *
  * The {@link GrpcHealth} service holds a per-service status map; {@link layer}
- * provides it, and {@link service} plugs the `Health` RPCs into
- * `GrpcNodeServer.serveAll` next to the application services:
+ * provides it, and {@link handlers} serves the `Health` RPCs next to the
+ * application services:
  *
  * ```ts
- * GrpcNodeServer.serveAll({
+ * GrpcNodeServer.layer({
  *   host, port,
- *   services: [userService, GrpcHealth.service],
- * }).pipe(Effect.provide(GrpcHealth.layer))
+ *   services: [UserServiceLive, GrpcHealth.handlers],
+ * }).pipe(Layer.provide(GrpcHealth.layer))
  * ```
  *
  * Applications flip statuses through the service:
@@ -51,8 +49,8 @@ const ServingStatuses = [
   "SERVICE_UNKNOWN",
 ] as const;
 
-export const ServingStatusSchema = Schema.Literals(ServingStatuses);
-export type ServingStatus = Schema.Schema.Type<typeof ServingStatusSchema>;
+export const ServingStatus = Schema.Literals(ServingStatuses);
+export type ServingStatus = typeof ServingStatus.Type;
 
 /**
  * A status as the wire carries it: the enum number. A number this version
@@ -60,7 +58,7 @@ export type ServingStatus = Schema.Schema.Type<typeof ServingStatusSchema>;
  */
 const ServingStatusFromCode = Schema.Number.pipe(
   Schema.decodeTo(
-    ServingStatusSchema,
+    ServingStatus,
     SchemaTransformation.transform({
       decode: (code) => ServingStatuses[code] ?? "UNKNOWN",
       encode: (status) => ServingStatuses.indexOf(status),
@@ -68,47 +66,19 @@ const ServingStatusFromCode = Schema.Number.pipe(
   ),
 );
 
-export const HealthCheckRequestSchema = Schema.Struct({
-  service: Schema.String,
-});
-export type HealthCheckRequest = Schema.Schema.Type<
-  typeof HealthCheckRequestSchema
->;
+export class HealthCheckRequest extends Schema.Opaque<HealthCheckRequest>()(
+  Schema.Struct({ service: Schema.String }),
+) {}
 
-export const HealthCheckResponseSchema = Schema.Struct({
-  status: ServingStatusFromCode,
-});
-export type HealthCheckResponse = Schema.Schema.Type<
-  typeof HealthCheckResponseSchema
->;
+export class HealthCheckResponse extends Schema.Opaque<HealthCheckResponse>()(
+  Schema.Struct({ status: ServingStatusFromCode }),
+) {}
 
-export const HealthGrpcRegistry = new Map<
-  string,
-  GrpcMethodRegistry.GrpcMethodEntry
->([
-  [
-    "grpc.health.v1.Health/Check",
-    {
-      kind: "unary",
-      tag: "grpc.health.v1.Health/Check",
-      service: HealthPb.Health,
-      localName: "check",
-      payloadSchema: HealthCheckRequestSchema,
-      successSchema: HealthCheckResponseSchema,
-    },
-  ],
-  [
-    "grpc.health.v1.Health/Watch",
-    {
-      kind: "server-streaming",
-      tag: "grpc.health.v1.Health/Watch",
-      service: HealthPb.Health,
-      localName: "watch",
-      payloadSchema: HealthCheckRequestSchema,
-      successSchema: HealthCheckResponseSchema,
-    },
-  ],
-]);
+/** The `grpc.health.v1.Health` service. */
+export const Health = GrpcService.make(HealthPb.Health, {
+  check: { input: HealthCheckRequest, output: HealthCheckResponse },
+  watch: { input: HealthCheckRequest, output: HealthCheckResponse },
+});
 
 /**
  * Mutable per-service health state backing the `grpc.health.v1.Health`
@@ -193,92 +163,28 @@ export const make: Effect.Effect<GrpcHealthService> = Effect.gen(function* () {
 export const layer: Layer.Layer<GrpcHealth> = Layer.effect(GrpcHealth, make);
 
 /**
- * Handlers for the `grpc.health.v1.Health` RPCs, reading statuses from
- * {@link GrpcHealth}.
+ * Serves the `grpc.health.v1.Health` RPCs from {@link GrpcHealth}: add it to
+ * a server's `services` and provide {@link layer}.
  */
-export const HealthHandlers: Effect.Effect<
-  GrpcServerProtocol.GrpcHandlers,
-  never,
-  GrpcHealth
-> = GrpcServerProtocol.handlersEffect<GrpcHealth>({
-  "grpc.health.v1.Health/Check": {
-    kind: "unary",
-    handler: (request) =>
-      Effect.gen(function* () {
-        const health = yield* GrpcHealth;
-        const status = yield* health.check(
-          (request as HealthCheckRequest).service,
-        );
-        return { status } satisfies HealthCheckResponse;
-      }),
-  },
-  "grpc.health.v1.Health/Watch": {
-    kind: "server-streaming",
-    handler: (request) =>
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const health = yield* GrpcHealth;
-          return Stream.map(
-            health.watch((request as HealthCheckRequest).service),
-            (status): HealthCheckResponse => ({ status }),
-          );
-        }),
+export const handlers: GrpcServer.Handlers<GrpcHealth> = GrpcServer.handlers(
+  Health,
+  {
+    check: ({ service }) =>
+      GrpcHealth.use((health) => health.check(service)).pipe(
+        Effect.map((status) => ({ status })),
       ),
+    watch: ({ service }) =>
+      Stream.unwrap(
+        GrpcHealth.use((health) => Effect.succeed(health.watch(service))),
+      ).pipe(Stream.map((status) => ({ status }))),
   },
-});
+);
 
-/**
- * Ready-made entry for `GrpcNodeServer.serveAll`: registers the
- * `grpc.health.v1.Health` service next to the application services. Requires
- * {@link GrpcHealth} (provide it with {@link layer}).
- */
-export const service: ServeAllService<GrpcHealth> = {
-  registry: HealthGrpcRegistry,
-  handlers: HealthHandlers,
-};
-
-export type HealthClientError = GrpcStatusError.GrpcStatusError;
-
-/**
- * Client for the `grpc.health.v1.Health` service of a remote server, shaped
- * like the clients emitted by `protoc-gen-effect-grpc`.
- */
-export interface HealthClientService {
-  readonly check: (
-    request: HealthCheckRequest,
-    options?: CodegenSupport.GrpcCallOptions,
-  ) => Effect.Effect<HealthCheckResponse, HealthClientError>;
-  readonly watch: (
-    request: HealthCheckRequest,
-    options?: CodegenSupport.GrpcCallOptions,
-  ) => Stream.Stream<HealthCheckResponse, HealthClientError>;
-}
-
-const makeHealthClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    check: ((request, options) =>
-      invoker.unary(
-        "grpc.health.v1.Health/Check",
-        request,
-        options,
-      )) as HealthClientService["check"],
-    watch: ((request, options) =>
-      invoker.serverStream(
-        "grpc.health.v1.Health/Watch",
-        request,
-        options,
-      )) as HealthClientService["watch"],
-  } satisfies HealthClientService;
-});
-
+/** Client for the `grpc.health.v1.Health` service of a remote server. */
 export class HealthClient extends Context.Service<
   HealthClient,
-  HealthClientService
->()("grpc.health.v1.Health/HealthClient", { make: makeHealthClient }) {}
-
-/**
- * Provides {@link HealthClient}. Include {@link HealthGrpcRegistry} in the
- * registry passed to `GrpcClientProtocol.layer`.
- */
-export const HealthClientLayer = Layer.effect(HealthClient, HealthClient.make);
+  GrpcClient.Client<typeof Health>
+>()("grpc.health.v1.Health/Client") {
+  static readonly layer = Layer.effect(HealthClient, GrpcClient.make(Health));
+  static readonly layerTest = GrpcClient.layerTest(HealthClient, Health);
+}

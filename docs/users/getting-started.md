@@ -1,45 +1,167 @@
 # Getting Started
 
-`effect-grpc` is a build-time codegen plus runtime bridge for native gRPC
-calls. All four method kinds bridge Effect `Effect`/`Stream` values and
-connect calls directly over one transport, on the client through the
-`GrpcInvoker` seam and on the server through a unified handlers map.
+`effect-grpc` gives you native gRPC clients and servers as ordinary Effect
+code. A protobuf plugin turns each `.proto` service into a **typed service
+definition** — the protobuf-es descriptor paired with one Effect `Schema` per
+message — and the runtime derives everything else from it: a client whose
+methods return `Effect`s and `Stream`s, and a typed shape for the handlers that
+implement it.
 
-Use Node.js >= 22 and TypeScript >= 5.9.3. The packaged-consumer smoke test
-checks TypeScript 5.9.3 and 7.0.2 against installed packages and generated code.
+Use Node.js >= 22.19 and TypeScript >= 5.9.3.
 
-1. Generate protobuf-es output with `protoc-gen-es`.
-2. Generate effect-grpc glue with `protoc-gen-effect-grpc`.
-3. Provide a generated client layer with `GrpcClientProtocol.layer`.
-4. Serve generated server handlers with `GrpcNodeServer.serveAll`.
+## 1. Generate code
 
-The demo packages show the current supported path:
+Codegen runs at build time through [Buf](https://buf.build): `protoc-gen-es`
+emits the protobuf-es messages and descriptors, `protoc-gen-effect-grpc` the
+schemas, service definitions and clients. The
+[plugin README](../../packages/protoc-gen-effect-grpc/README.md) has the
+install line and the `buf.gen.yaml` recipe.
 
-```sh
-pnpm demo:generate
-pnpm demo:server
-pnpm demo:client -- get-user --id 123
-pnpm demo:client -- watch-users --tenant-id demo --count 3
+For this service
+
+```proto
+service UserService {
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+  rpc WatchUsers(WatchUsersRequest) returns (stream UserEvent);
+}
 ```
 
-Generated client methods accept `CodegenSupport.GrpcCallOptions`. User metadata
-keys beginning with `x-effect-grpc-` are reserved for local runtime control and
-are rejected before the native gRPC request is sent.
+the generated `user_service_effect_grpc.ts` exports a schema per message
+(`GetUserRequest`, `User`, ... — each also a type of the same name), the
+service definition `UserService`, and the client `UserServiceClient`.
 
-Metadata follows the gRPC `-bin` convention: a key ending in `-bin` carries a
-`Uint8Array` (base64-encoded on the wire, decoded back to bytes for the
-receiving handler), and every other key carries a printable-ASCII `string`. The
-suffix is the only signal the peer has, so a mismatch — bytes under a plain key,
-a string under a `-bin` key — fails the call with `invalid_argument` rather than
-reaching the server as something it cannot interpret.
+## 2. Serve it
 
-A non-positive `timeoutMs` means _no deadline_, not one that has already
-expired.
+Implement the service with `GrpcServer.handlers`. Unary and client-streaming
+methods return an `Effect`, server- and bidi-streaming methods a `Stream`;
+requests and responses are plain domain values, and failures are
+`GrpcStatusError`s:
 
-Generated server handlers receive a `CodegenSupport.GrpcServerContext` with
-the call's metadata, method identity, signal, remaining deadline, and typed
-values set by native server interceptors — see
-[server call context and interceptors](server-context.md).
+```ts
+import { NodeRuntime } from "@effect/platform-node";
+import {
+  GrpcNodeServer,
+  GrpcServer,
+  GrpcStatusError,
+} from "@effect-grpc/effect-grpc";
+import { Effect, Layer, Stream } from "effect";
+
+import { UserService } from "./generated/demo/v1/user_service_effect_grpc.js";
+
+const UserServiceLive = GrpcServer.handlers(UserService, {
+  getUser: ({ id }) =>
+    id === "missing"
+      ? Effect.fail(GrpcStatusError.notFound(`No user ${id}`))
+      : Effect.succeed({ user: { id, name: "Ada" } }),
+  watchUsers: ({ tenantId, count }) =>
+    Stream.range(1, count).pipe(
+      Stream.map((sequence) => ({
+        id: `${tenantId}-${sequence}`,
+        name: "Ada",
+        action: "updated",
+        sequence,
+      })),
+    ),
+});
+
+const ServerLive = GrpcNodeServer.layer({
+  host: "0.0.0.0",
+  port: 50051,
+  services: [UserServiceLive],
+});
+
+NodeRuntime.runMain(Layer.launch(ServerLive));
+```
+
+Handlers may use any Effect service. Their requirements become requirements
+of the server layer, so provide them there — the services are built once and
+live as long as the server:
+
+```ts
+const UserServiceLive = GrpcServer.handlers(UserService, {
+  getUser: ({ id }) => Users.use((users) => users.find(id)),
+  // ...
+});
+
+const ServerLive = GrpcNodeServer.layer({
+  host,
+  port,
+  services: [UserServiceLive],
+}).pipe(Layer.provide(Users.layer));
+```
+
+`GrpcNodeServer.make` is the same server as a scoped effect; it returns the
+address it bound, which is what you want with `port: 0` in tests.
+
+Each handler also receives the call's context — metadata, method identity,
+signal, remaining deadline, and values set by server interceptors — as its
+second argument; see [server call context and interceptors](server-context.md).
+
+## 3. Call it
+
+The generated client is a `Context.Service`. Its `layer` needs only a
+`GrpcClient.Protocol`, which says how calls leave the process;
+`GrpcNodeClient.layerProtocol` is native gRPC over HTTP/2:
+
+```ts
+import { GrpcNodeClient } from "@effect-grpc/effect-grpc";
+import { Effect, Layer, Stream } from "effect";
+
+import { UserServiceClient } from "./generated/demo/v1/user_service_effect_grpc.js";
+
+const UsersLive = UserServiceClient.layer.pipe(
+  Layer.provide(
+    GrpcNodeClient.layerProtocol({ baseUrl: "http://localhost:50051" }),
+  ),
+);
+
+const program = Effect.gen(function* () {
+  const users = yield* UserServiceClient;
+  const { user } = yield* users.getUser({ id: "123" });
+  const events = yield* users
+    .watchUsers({ tenantId: "demo", count: 3 })
+    .pipe(Stream.runCollect);
+  return { user, events };
+}).pipe(Effect.provide(UsersLive));
+```
+
+One protocol layer serves every client built on it, so several generated
+clients can share a connection.
+
+Every client method takes `GrpcClient.CallOptions` as its last argument:
+
+- `timeoutMs` — the call's deadline. It bounds the whole call, streams
+  included, and fails it with `deadline_exceeded`. A non-positive value means
+  _no deadline_, not one that has already expired.
+- `metadata` — request metadata, following the gRPC `-bin` convention: a key
+  ending in `-bin` carries a `Uint8Array`, every other key a printable-ASCII
+  `string`. A value that contradicts its key fails the call with
+  `invalid_argument`, as do keys starting with the reserved `x-effect-grpc-`
+  prefix.
+
+Streaming requests are ordinary `Stream`s. If a request stream fails, the call
+is cancelled and the caller gets its own error back.
+
+## 4. Test it
+
+Code that depends on a generated client is tested without a network. Each
+client has a `layerTest` that takes handlers for the methods the test
+exercises — the same handler shape a server uses:
+
+```ts
+const UsersTest = UserServiceClient.layerTest({
+  getUser: ({ id }) => Effect.succeed({ user: { id, name: "Ada" } }),
+});
+
+const result = await Effect.runPromise(program.pipe(Effect.provide(UsersTest)));
+```
+
+Methods left out fail with `unimplemented`. To run several clients against
+complete implementations, provide `GrpcClient.layerProtocolInMemory` with the
+`GrpcServer.handlers` values a server would serve. The in-memory protocol keeps
+the call semantics of the wire (metadata validation and normalization,
+deadlines, status errors, request-stream failure) but skips sockets, protobuf
+encoding and server interceptors.
 
 ## Bearer Authentication
 
@@ -53,9 +175,8 @@ For a fixed token:
 Layer.unwrap(
   Effect.gen(function* () {
     const interceptor = yield* GrpcAuth.bearerInterceptor;
-    return GrpcClientProtocol.layer({
+    return GrpcNodeClient.layerProtocol({
       baseUrl,
-      registry,
       interceptors: [interceptor],
     });
   }),
@@ -78,16 +199,18 @@ GrpcAuth.refreshingTokenLayer({
 
 Token producers and consumers only share the `GrpcAuth.BearerToken` tag, so a
 custom rotation strategy is just another layer that provides
-`{ read: Effect<string> }`.
+`{ read: Effect<string> }`. For other cross-cutting headers,
+`GrpcClient.metadataInterceptor` turns any metadata-resolving `Effect` into a
+connect interceptor.
 
 ## TLS and mTLS
 
 Both sides take first-class, PEM-encoded TLS options. The server terminates
-TLS when `tls` is set on `serve`/`serveAll`; adding `clientCa` enables mTLS
-(client certificates are required and verified against that CA):
+TLS when `tls` is set; adding `clientCa` enables mTLS (client certificates are
+required and verified against that CA):
 
 ```ts
-GrpcNodeServer.serveAll({
+GrpcNodeServer.layer({
   host: "0.0.0.0",
   port: 50051,
   tls: {
@@ -104,9 +227,8 @@ handshake: `ca` sets the trust anchor for private CAs, `cert`/`key` present a
 client certificate for mTLS:
 
 ```ts
-GrpcClientProtocol.layer({
+GrpcNodeClient.layerProtocol({
   baseUrl: "https://api.example.com:50051",
-  registry: UserServiceGrpcRegistry,
   tls: {
     ca: fs.readFileSync("ca.crt"), // omit to use Node's trust store
     cert: fs.readFileSync("client.crt"), // mTLS only
@@ -124,17 +246,17 @@ server certificate verification for development against self-signed servers.
 `GrpcHealth` implements the standard
 [gRPC Health Checking Protocol](https://github.com/grpc/grpc/blob/master/doc/health-checking.md)
 (`grpc.health.v1.Health`), so load balancers, Kubernetes probes, and
-`grpc_health_probe` work out of the box. `GrpcHealth.service` plugs the
-`Check` and `Watch` RPCs into `serveAll`; `GrpcHealth.layer` provides the
-status map that backs them and marks the overall server — the empty-string
-service name — as `SERVING`:
+`grpc_health_probe` work out of the box. `GrpcHealth.handlers` serves the
+`Check` and `Watch` RPCs; `GrpcHealth.layer` provides the status map that backs
+them and marks the overall server — the empty-string service name — as
+`SERVING`:
 
 ```ts
-GrpcNodeServer.serveAll({
+GrpcNodeServer.layer({
   host: "0.0.0.0",
   port: 50051,
-  services: [userService, GrpcHealth.service],
-}).pipe(Effect.provide(GrpcHealth.layer));
+  services: [UserServiceLive, GrpcHealth.handlers],
+}).pipe(Layer.provide(GrpcHealth.layer));
 ```
 
 Applications register and flip per-service statuses through the
@@ -154,15 +276,17 @@ with `not_found` for unknown services; `Watch` immediately streams the current
 status — `SERVICE_UNKNOWN` for unknown services — followed by one element per
 status change (consecutive duplicates are suppressed).
 
-To probe another server, `GrpcHealth.HealthClientLayer` provides a ready-made
-client; include `GrpcHealth.HealthGrpcRegistry` in the registry passed to
-`GrpcClientProtocol.layer`:
+To probe another server, use `GrpcHealth.HealthClient` like any generated
+client:
 
 ```ts
 Effect.gen(function* () {
   const health = yield* GrpcHealth.HealthClient;
   const { status } = yield* health.check({ service: "demo.v1.UserService" });
-});
+}).pipe(
+  Effect.provide(GrpcHealth.HealthClient.layer),
+  Effect.provide(GrpcNodeClient.layerProtocol({ baseUrl })),
+);
 ```
 
 ## Server Reflection
@@ -170,19 +294,18 @@ Effect.gen(function* () {
 `GrpcReflection` implements the standard
 [gRPC Server Reflection Protocol](https://github.com/grpc/grpc/blob/master/doc/server-reflection.md)
 (`grpc.reflection.v1.ServerReflection`), so `grpcurl`, `grpcui`, Postman, and
-similar tools work
-against the server without local `.proto` files. The generated registries
-already carry the full descriptors, so no extra codegen is needed — pass
-`GrpcReflection.service` the same services you pass to `serveAll`:
+similar tools work against the server without local `.proto` files. Service
+definitions already carry the full descriptors, so no extra codegen is needed —
+pass `GrpcReflection.handlers` the services the server serves:
 
 ```ts
-const services = [userService, GrpcHealth.service] as const;
+const services = [UserServiceLive, GrpcHealth.handlers];
 
-GrpcNodeServer.serveAll({
+GrpcNodeServer.layer({
   host: "0.0.0.0",
   port: 50051,
-  services: [...services, GrpcReflection.service(services)],
-}).pipe(Effect.provide(GrpcHealth.layer));
+  services: [...services, GrpcReflection.handlers(services)],
+}).pipe(Layer.provide(GrpcHealth.layer));
 ```
 
 The reflection service describes itself (and everything else in `services`),
@@ -199,10 +322,8 @@ followed by its transitive imports, and unknown names produce an in-band
 `NOT_FOUND` error response that echoes the original request instead of
 failing the stream.
 
-To query another server's reflection service,
-`GrpcReflection.ReflectionClientLayer` provides a ready-made client; include
-`GrpcReflection.ReflectionGrpcRegistry` in the registry passed to
-`GrpcClientProtocol.layer`:
+To query another server's reflection service, use
+`GrpcReflection.ReflectionClient`:
 
 ```ts
 Effect.gen(function* () {
@@ -214,4 +335,15 @@ Effect.gen(function* () {
     }),
   );
 });
+```
+
+## The demo
+
+`examples/` holds a runnable server and client for two protos:
+
+```sh
+pnpm demo:generate
+pnpm demo:server
+pnpm demo:client -- get-user --id 123
+pnpm demo:client -- watch-users --tenant-id demo --count 3
 ```

@@ -1,5 +1,5 @@
-import type { DescService } from "@bufbuild/protobuf";
-import { fileDesc } from "@bufbuild/protobuf/codegenv2";
+import type { DescMessage } from "@bufbuild/protobuf";
+import { fileDesc, type GenService } from "@bufbuild/protobuf/codegenv2";
 
 /**
  * Describes the file grpc/health/v1/health.proto.
@@ -21,6 +21,13 @@ const file_grpc_health_v1_health = fileDesc(
 /**
  * Describes the service grpc.health.v1.Health.
  */
-export const Health: DescService = file_grpc_health_v1_health.services.find(
+export const Health = file_grpc_health_v1_health.services.find(
   (service) => service.typeName === "grpc.health.v1.Health",
-)!;
+) as unknown as GenService<{
+  check: { methodKind: "unary"; input: DescMessage; output: DescMessage };
+  watch: {
+    methodKind: "server_streaming";
+    input: DescMessage;
+    output: DescMessage;
+  };
+}>;

@@ -1,4 +1,4 @@
-import type { HandlerContext, Transport } from "@connectrpc/connect";
+import type { Transport } from "@connectrpc/connect";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
   Cause,
@@ -7,6 +7,7 @@ import {
   Effect,
   Exit,
   Fiber,
+  Layer,
   Metric,
   Option,
   Stream,
@@ -14,141 +15,202 @@ import {
 import * as Tracer from "effect/Tracer";
 import { describe, expect, it } from "vitest";
 
-import * as GrpcClientProtocol from "../src/GrpcClientProtocol.js";
-import * as GrpcInvoker from "../src/GrpcInvoker.js";
-import type { GrpcMethodEntry } from "../src/GrpcMethodRegistry.js";
-import * as GrpcServerProtocol from "../src/GrpcServerProtocol.js";
+import * as GrpcClient from "../src/GrpcClient.js";
 import * as GrpcStatusError from "../src/GrpcStatusError.js";
-import type { ServiceImplementation } from "./support/serverHarness.js";
 import {
-  captureImplementation,
   handlerContext,
-  methodEntries,
+  messages,
+  serverMethods,
+  settle,
 } from "./support/serverHarness.js";
+import {
+  type Implementation,
+  TestClient,
+  TestService,
+  testHandlers,
+} from "./support/testService.js";
 
 const TRACEPARENT_PATTERN = /^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$/;
 
-type HeadersImport = ConstructorParameters<typeof Headers>[0];
+/** Span names and `rpc.method` are the method's full name. */
+const GET = TestService.methods.get.name;
+const WATCH = TestService.methods.watch.name;
+const UPLOAD = TestService.methods.upload.name;
+const CHAT = TestService.methods.chat.name;
+
+type Call = (
+  client: GrpcClient.Client<typeof TestService>,
+) => Effect.Effect<unknown, GrpcStatusError.GrpcStatusError>;
+
+const externalParent = Tracer.externalSpan({
+  traceId: "0123456789abcdef0123456789abcdef",
+  spanId: "0123456789abcdef",
+  sampled: true,
+});
 
 describe("client telemetry", () => {
-  it("forwards trace headers and records duration for client-streaming calls", async () => {
+  it("records semconv span attributes, injects trace headers, and observes duration on unary success", async () => {
     const telemetry = makeTestTelemetry();
-    const { transport, headers } = fakeTransport({
-      stream: async function* (input) {
-        let count = 0;
-        for await (const _ of input) {
-          count++;
-        }
-        yield { received: count };
-      },
-    });
-    const parent = Tracer.externalSpan({
-      traceId: "0123456789abcdef0123456789abcdef",
-      spanId: "0123456789abcdef",
-      sampled: true,
-    });
+    const { transport, headers } = fakeTransport({ unary: () => "ok" });
 
     const result = await Effect.runPromise(
       telemetry.provide(
         Effect.gen(function* () {
-          const invoker = yield* GrpcInvoker.GrpcInvoker;
-          const response = yield* invoker.clientStream(
-            clientStreamingEntry.tag,
-            Stream.make({ id: "1" }, { id: "2" }),
-          );
+          const response = yield* TestClient.use((client) => client.get("x"));
           const metrics = yield* Metric.snapshot;
           return { response, metrics };
         }).pipe(
-          Effect.withParentSpan(parent),
+          Effect.withParentSpan(externalParent),
           Effect.provide(clientLayer(transport)),
         ),
       ),
     );
 
-    expect(result.response).toEqual({ received: 2 });
-    expect(headers[0]?.get("traceparent")).toMatch(TRACEPARENT_PATTERN);
-
-    const span = telemetry.expectSpan(clientStreamingEntry.tag);
+    expect(result.response).toBe("ok");
+    const span = telemetry.expectSpan(GET);
     expect(span.kind).toBe("client");
+    expect(span.attributes.get("rpc.system.name")).toBe("grpc");
+    expect(span.attributes.get("rpc.method")).toBe("test.v1.TestService/Get");
+    expect(span.attributes.get("server.address")).toBe("api.example.com");
+    expect(span.attributes.get("server.port")).toBe(8443);
     expect(span.attributes.get("rpc.response.status_code")).toBe("OK");
+    expect(span.attributes.get("error.type")).toBeUndefined();
+    expect(spanEndExit(span)._tag).toBe("Success");
 
-    expectDuration(result.metrics, "rpc.client.call.duration", {
-      "rpc.system.name": "grpc",
-      "rpc.method": "demo.v1.TelemetryService/Upload",
-      "rpc.response.status_code": "OK",
-    });
-  });
+    const traceparent = headers[0]?.get("traceparent");
+    expect(traceparent).toBe(`00-${span.traceId}-${span.spanId}-01`);
+    expect(span.traceId).toBe(externalParent.traceId);
 
-  it("records failed client-streaming calls with the failure status", async () => {
-    const telemetry = makeTestTelemetry();
-    const { transport } = fakeTransport({
-      stream: () => {
-        throw new ConnectError("nope", Code.PermissionDenied);
+    expectDuration(
+      result.metrics,
+      "rpc.client.call.duration",
+      {
+        unit: "s",
+        "rpc.system.name": "grpc",
+        "rpc.method": "test.v1.TestService/Get",
+        "server.address": "api.example.com",
+        "server.port": "8443",
+        "rpc.response.status_code": "OK",
       },
-    });
-
-    const result = await Effect.runPromise(
-      telemetry.provide(
-        Effect.gen(function* () {
-          const invoker = yield* GrpcInvoker.GrpcInvoker;
-          const error = yield* invoker
-            .clientStream(clientStreamingEntry.tag, Stream.make({ id: "1" }))
-            .pipe(Effect.flip);
-          const metrics = yield* Metric.snapshot;
-          return { error, metrics };
-        }).pipe(Effect.provide(clientLayer(transport))),
-      ),
+      true,
     );
-
-    expect(result.error).toMatchObject({ code: "permission_denied" });
-    const span = telemetry.expectSpan(clientStreamingEntry.tag);
-    expect(span.attributes.get("rpc.response.status_code")).toBe(
-      "PERMISSION_DENIED",
-    );
-    expect(span.attributes.get("error.type")).toBe("PERMISSION_DENIED");
-
-    expectDuration(result.metrics, "rpc.client.call.duration", {
-      "rpc.method": "demo.v1.TelemetryService/Upload",
-      "rpc.response.status_code": "PERMISSION_DENIED",
-      "error.type": "PERMISSION_DENIED",
-    });
   });
 
-  it("records OK when a bidi response stream completes naturally", async () => {
-    const telemetry = makeTestTelemetry();
-    const { transport } = fakeTransport({
-      stream: async function* (input) {
-        for await (const request of input) {
-          yield request;
-        }
+  // Every streaming shape carries the same span, status, metrics and trace
+  // headers as the unary shape above.
+  it.each<{ name: string; call: Call; expected: unknown }>([
+    {
+      name: WATCH,
+      call: (client) => Stream.runCollect(client.watch("x")),
+      expected: ["1", "2"],
+    },
+    {
+      name: UPLOAD,
+      call: (client) => client.upload(Stream.make("1", "2")),
+      expected: "2",
+    },
+    {
+      name: CHAT,
+      call: (client) => Stream.runCollect(client.chat(Stream.make("1", "2"))),
+      expected: ["1", "2"],
+    },
+  ])(
+    "forwards trace headers and records OK for $name",
+    async ({ name, call, expected }) => {
+      const telemetry = makeTestTelemetry();
+      const { transport, headers } = fakeTransport({
+        stream: async function* (input) {
+          if (name === WATCH) {
+            yield { value: "1" };
+            yield { value: "2" };
+          } else if (name === UPLOAD) {
+            let count = 0;
+            for await (const _ of input) count++;
+            yield { value: String(count) };
+          } else {
+            for await (const request of input) yield request;
+          }
+        },
+      });
+
+      const result = await Effect.runPromise(
+        telemetry.provide(
+          Effect.gen(function* () {
+            const response = yield* TestClient.use(call);
+            const metrics = yield* Metric.snapshot;
+            return { response, metrics };
+          }).pipe(
+            Effect.withParentSpan(externalParent),
+            Effect.provide(clientLayer(transport)),
+          ),
+        ),
+      );
+
+      expect(result.response).toEqual(expected);
+      expect(headers[0]?.get("traceparent")).toMatch(TRACEPARENT_PATTERN);
+      const span = telemetry.expectSpan(name);
+      expect(span.kind).toBe("client");
+      expect(span.attributes.get("rpc.method")).toBe(name);
+      expect(span.attributes.get("rpc.response.status_code")).toBe("OK");
+      expectDuration(result.metrics, "rpc.client.call.duration", {
+        "rpc.system.name": "grpc",
+        "rpc.method": name,
+        "rpc.response.status_code": "OK",
+      });
+    },
+  );
+
+  it.each([
+    {
+      shape: "unary",
+      name: GET,
+      transport: {
+        unary: () => {
+          throw new ConnectError("missing", Code.NotFound);
+        },
       },
-    });
+      call: (client: GrpcClient.Client<typeof TestService>) => client.get("x"),
+    },
+    {
+      shape: "client-streaming",
+      name: UPLOAD,
+      transport: {
+        stream: () => {
+          throw new ConnectError("missing", Code.NotFound);
+        },
+      },
+      call: (client: GrpcClient.Client<typeof TestService>) =>
+        client.upload(Stream.make("1")),
+    },
+  ])(
+    "records the status code and error.type on $shape failure",
+    async ({ name, transport, call }) => {
+      const telemetry = makeTestTelemetry();
 
-    const result = await Effect.runPromise(
-      telemetry.provide(
-        Effect.gen(function* () {
-          const invoker = yield* GrpcInvoker.GrpcInvoker;
-          const responses = yield* invoker
-            .bidiStream(
-              bidiStreamingEntry.tag,
-              Stream.make({ id: "1" }, { id: "2" }),
-            )
-            .pipe(Stream.runCollect);
-          const metrics = yield* Metric.snapshot;
-          return { responses, metrics };
-        }).pipe(Effect.provide(clientLayer(transport))),
-      ),
-    );
+      const result = await Effect.runPromise(
+        telemetry.provide(
+          Effect.gen(function* () {
+            const error = yield* Effect.flip(TestClient.use(call));
+            const metrics = yield* Metric.snapshot;
+            return { error, metrics };
+          }).pipe(
+            Effect.provide(clientLayer(fakeTransport(transport).transport)),
+          ),
+        ),
+      );
 
-    expect(result.responses).toHaveLength(2);
-    const span = telemetry.expectSpan(bidiStreamingEntry.tag);
-    expect(span.attributes.get("rpc.response.status_code")).toBe("OK");
-
-    expectDuration(result.metrics, "rpc.client.call.duration", {
-      "rpc.method": "demo.v1.TelemetryService/Chat",
-      "rpc.response.status_code": "OK",
-    });
-  });
+      expect(result.error).toMatchObject({ code: "not_found" });
+      const span = telemetry.expectSpan(name);
+      expect(span.attributes.get("rpc.response.status_code")).toBe("NOT_FOUND");
+      expect(span.attributes.get("error.type")).toBe("NOT_FOUND");
+      expect(spanEndExit(span)._tag).toBe("Failure");
+      expectDuration(result.metrics, "rpc.client.call.duration", {
+        "rpc.method": name,
+        "rpc.response.status_code": "NOT_FOUND",
+        "error.type": "NOT_FOUND",
+      });
+    },
+  );
 
   it("ends the client span as an error when a unary call is interrupted", async () => {
     const telemetry = makeTestTelemetry();
@@ -166,21 +228,17 @@ describe("client telemetry", () => {
     await Effect.runPromise(
       telemetry.provide(
         Effect.gen(function* () {
-          const invoker = yield* GrpcInvoker.GrpcInvoker;
-          const fiber = yield* invoker
-            .unary(unaryEntry.tag, {})
-            .pipe(Effect.forkChild);
-          // Let the call reach the in-flight transport request.
-          yield* Effect.promise<void>(
-            (): Promise<void> =>
-              new Promise((resolve) => setTimeout(resolve, 10)),
+          const fiber = yield* TestClient.use((client) => client.get("x")).pipe(
+            Effect.forkChild,
           );
+          // Let the call reach the in-flight transport request.
+          yield* Effect.sleep(10);
           yield* Fiber.interrupt(fiber);
         }).pipe(Effect.provide(clientLayer(transport))),
       ),
     );
 
-    const span = telemetry.expectSpan(unaryEntry.tag);
+    const span = telemetry.expectSpan(GET);
     expect(span.attributes.get("rpc.response.status_code")).toBe("CANCELLED");
     expect(span.attributes.get("error.type")).toBe("CANCELLED");
     // Interruption must not end the span with an interrupt-only exit, which
@@ -198,110 +256,35 @@ describe("client telemetry", () => {
     const telemetry = makeTestTelemetry();
     const { transport } = fakeTransport({
       stream: async function* (input) {
-        for await (const request of input) {
-          yield request;
-        }
+        for await (const request of input) yield request;
       },
     });
 
     const result = await Effect.runPromise(
       telemetry.provide(
         Effect.gen(function* () {
-          const invoker = yield* GrpcInvoker.GrpcInvoker;
-          const responses = yield* invoker
-            .bidiStream(
-              bidiStreamingEntry.tag,
-              Stream.make({ id: "1" }, { id: "2" }, { id: "3" }),
-            )
-            .pipe(Stream.take(1), Stream.runCollect);
+          const responses = yield* TestClient.use((client) =>
+            client
+              .chat(Stream.make("1", "2", "3"))
+              .pipe(Stream.take(1), Stream.runCollect),
+          );
           const metrics = yield* Metric.snapshot;
           return { responses, metrics };
         }).pipe(Effect.provide(clientLayer(transport))),
       ),
     );
 
-    expect(result.responses).toHaveLength(1);
-    const span = telemetry.expectSpan(bidiStreamingEntry.tag);
+    expect(result.responses).toEqual(["1"]);
+    const span = telemetry.expectSpan(CHAT);
     expect(span.attributes.get("rpc.response.status_code")).toBe("CANCELLED");
     // The stream scope closes successfully on an early consumer close, but
     // per semconv the CANCELLED client span must still end as an error.
     expect(spanEndExit(span)._tag).toBe("Failure");
-
     expectDuration(result.metrics, "rpc.client.call.duration", {
-      "rpc.method": "demo.v1.TelemetryService/Chat",
+      "rpc.method": CHAT,
       "rpc.response.status_code": "CANCELLED",
       "error.type": "CANCELLED",
     });
-  });
-
-  // Generated clients resolve every call shape through the `GrpcInvoker` seam
-  // (its connect adapter's `withCallSpanEffect` / `withCallSpanStream`). These
-  // cases assert the unary and server-streaming shapes carry the same spans,
-  // status, metrics, and trace headers as the streaming shapes above.
-  const callInvokerUnary = (
-    tag: string,
-    callOptions?: Parameters<GrpcInvoker.GrpcInvokerService["unary"]>[2],
-  ) =>
-    Effect.gen(function* () {
-      const invoker = yield* GrpcInvoker.GrpcInvoker;
-      return yield* invoker.unary(tag, {}, callOptions);
-    });
-
-  it("records semconv span attributes, injects trace headers, and observes duration on unary success", async () => {
-    const telemetry = makeTestTelemetry();
-    const { transport, headers } = fakeTransport({
-      unary: () => ({ ok: true }),
-    });
-    const parent = Tracer.externalSpan({
-      traceId: "0123456789abcdef0123456789abcdef",
-      spanId: "0123456789abcdef",
-      sampled: true,
-    });
-
-    const result = await Effect.runPromise(
-      telemetry.provide(
-        Effect.gen(function* () {
-          const response = yield* callInvokerUnary(unaryEntry.tag);
-          const metrics = yield* Metric.snapshot;
-          return { response, metrics };
-        }).pipe(
-          Effect.withParentSpan(parent),
-          Effect.provide(clientLayer(transport)),
-        ),
-      ),
-    );
-
-    expect(result.response).toEqual({ ok: true });
-    const span = telemetry.expectSpan(unaryEntry.tag);
-    expect(span.kind).toBe("client");
-    expect(span.attributes.get("rpc.system.name")).toBe("grpc");
-    expect(span.attributes.get("rpc.method")).toBe(
-      "demo.v1.TelemetryService/Get",
-    );
-    expect(span.attributes.get("server.address")).toBe("api.example.com");
-    expect(span.attributes.get("server.port")).toBe(8443);
-    expect(span.attributes.get("rpc.response.status_code")).toBe("OK");
-    expect(span.attributes.get("error.type")).toBeUndefined();
-    expect(spanEndExit(span)._tag).toBe("Success");
-
-    const traceparent = headers[0]?.get("traceparent");
-    expect(traceparent).toMatch(TRACEPARENT_PATTERN);
-    expect(traceparent).toBe(`00-${span.traceId}-${span.spanId}-01`);
-    expect(span.traceId).toBe(parent.traceId);
-
-    expectDuration(
-      result.metrics,
-      "rpc.client.call.duration",
-      {
-        unit: "s",
-        "rpc.system.name": "grpc",
-        "rpc.method": "demo.v1.TelemetryService/Get",
-        "server.address": "api.example.com",
-        "server.port": "8443",
-        "rpc.response.status_code": "OK",
-      },
-      true,
-    );
   });
 
   // `URL` normalizes a scheme's default port away, so `baseUrl` alone cannot
@@ -313,21 +296,20 @@ describe("client telemetry", () => {
     { address: "http://api.example.com", port: 80 },
   ])("reports server.port $port for $address", async ({ address, port }) => {
     const telemetry = makeTestTelemetry();
-    const { transport } = fakeTransport({ unary: () => ({ ok: true }) });
+    const { transport } = fakeTransport({ unary: () => "ok" });
 
     const metrics = await Effect.runPromise(
       telemetry.provide(
-        Effect.gen(function* () {
-          yield* callInvokerUnary(unaryEntry.tag);
-          return yield* Metric.snapshot;
-        }).pipe(Effect.provide(clientLayer(transport, new URL(address)))),
+        TestClient.use((client) => client.get("x")).pipe(
+          Effect.andThen(Metric.snapshot),
+          Effect.provide(clientLayer(transport, new URL(address))),
+        ),
       ),
     );
 
-    const span = telemetry.expectSpan(unaryEntry.tag);
+    const span = telemetry.expectSpan(GET);
     expect(span.attributes.get("server.address")).toBe("api.example.com");
     expect(span.attributes.get("server.port")).toBe(port);
-
     expectDuration(metrics, "rpc.client.call.duration", {
       "server.address": "api.example.com",
       "server.port": String(port),
@@ -335,19 +317,17 @@ describe("client telemetry", () => {
   });
 
   // `serverAddress` is a telemetry-only override, unconstrained by scheme, and
-  // `layerFromTransport` never sees a `baseUrl` at all — so the address can be
-  // a non-special URL, whose `hostname` is `""`. Reporting that blank would
-  // hand exporters a present-but-empty `server.address`.
+  // `layerProtocolConnect` never sees a `baseUrl` at all — so the address can
+  // be a non-special URL, whose `hostname` is `""`. Reporting that blank
+  // would hand exporters a present-but-empty `server.address`.
   it("reports the whole URL as server.address for a scheme without a hostname", async () => {
     const telemetry = makeTestTelemetry();
-    const { transport } = fakeTransport({ unary: () => ({ ok: true }) });
+    const { transport } = fakeTransport({ unary: () => "ok" });
 
     const metrics = await Effect.runPromise(
       telemetry.provide(
-        Effect.gen(function* () {
-          yield* callInvokerUnary(unaryEntry.tag);
-          return yield* Metric.snapshot;
-        }).pipe(
+        TestClient.use((client) => client.get("x")).pipe(
+          Effect.andThen(Metric.snapshot),
           Effect.provide(
             clientLayer(transport, new URL("unix:/var/run/grpc.sock")),
           ),
@@ -355,13 +335,12 @@ describe("client telemetry", () => {
       ),
     );
 
-    const span = telemetry.expectSpan(unaryEntry.tag);
+    const span = telemetry.expectSpan(GET);
     expect(span.attributes.get("server.address")).toBe(
       "unix:/var/run/grpc.sock",
     );
     // No default port for a scheme `URL` does not special-case.
     expect(span.attributes.get("server.port")).toBeUndefined();
-
     const duration = expectDuration(metrics, "rpc.client.call.duration", {
       "server.address": "unix:/var/run/grpc.sock",
     });
@@ -370,16 +349,14 @@ describe("client telemetry", () => {
 
   it("respects a caller-provided traceparent", async () => {
     const telemetry = makeTestTelemetry();
-    const { transport, headers } = fakeTransport({
-      unary: () => ({ ok: true }),
-    });
+    const { transport, headers } = fakeTransport({ unary: () => "ok" });
     const provided = "00-11111111111111111111111111111111-2222222222222222-01";
 
     await Effect.runPromise(
       telemetry.provide(
-        callInvokerUnary(unaryEntry.tag, {
-          metadata: [["traceparent", provided]],
-        }).pipe(Effect.provide(clientLayer(transport))),
+        TestClient.use((client) =>
+          client.get("x", { metadata: [["traceparent", provided]] }),
+        ).pipe(Effect.provide(clientLayer(transport))),
       ),
     );
 
@@ -388,13 +365,11 @@ describe("client telemetry", () => {
 
   it("does not inject a traceparent for noop spans", async () => {
     const telemetry = makeTestTelemetry();
-    const { transport, headers } = fakeTransport({
-      unary: () => ({ ok: true }),
-    });
+    const { transport, headers } = fakeTransport({ unary: () => "ok" });
 
     await Effect.runPromise(
       telemetry.provide(
-        callInvokerUnary(unaryEntry.tag).pipe(
+        TestClient.use((client) => client.get("x")).pipe(
           Effect.provide(clientLayer(transport)),
           Effect.withTracerEnabled(false),
         ),
@@ -403,93 +378,16 @@ describe("client telemetry", () => {
 
     expect(headers[0]?.get("traceparent")).toBeNull();
   });
-
-  it("records the status code and error.type on unary failure", async () => {
-    const telemetry = makeTestTelemetry();
-    const { transport } = fakeTransport({
-      unary: () => {
-        throw new ConnectError("missing", Code.NotFound);
-      },
-    });
-
-    const result = await Effect.runPromise(
-      telemetry.provide(
-        Effect.gen(function* () {
-          const error = yield* callInvokerUnary(unaryEntry.tag).pipe(
-            Effect.flip,
-          );
-          const metrics = yield* Metric.snapshot;
-          return { error, metrics };
-        }).pipe(Effect.provide(clientLayer(transport))),
-      ),
-    );
-
-    expect(result.error).toMatchObject({ code: "not_found" });
-    const span = telemetry.expectSpan(unaryEntry.tag);
-    expect(span.attributes.get("rpc.response.status_code")).toBe("NOT_FOUND");
-    expect(span.attributes.get("error.type")).toBe("NOT_FOUND");
-    expect(spanEndExit(span)._tag).toBe("Failure");
-
-    expectDuration(result.metrics, "rpc.client.call.duration", {
-      "rpc.method": "demo.v1.TelemetryService/Get",
-      "rpc.response.status_code": "NOT_FOUND",
-      "error.type": "NOT_FOUND",
-    });
-  });
-
-  it("forwards trace headers and records duration for server-streaming calls", async () => {
-    const telemetry = makeTestTelemetry();
-    const { transport, headers } = fakeTransport({
-      stream: async function* () {
-        yield { seq: 1 };
-        yield { seq: 2 };
-      },
-    });
-    const parent = Tracer.externalSpan({
-      traceId: "0123456789abcdef0123456789abcdef",
-      spanId: "0123456789abcdef",
-      sampled: true,
-    });
-
-    const result = await Effect.runPromise(
-      telemetry.provide(
-        Effect.gen(function* () {
-          const invoker = yield* GrpcInvoker.GrpcInvoker;
-          const responses = yield* invoker
-            .serverStream(serverStreamingEntry.tag, {})
-            .pipe(Stream.runCollect);
-          const metrics = yield* Metric.snapshot;
-          return { responses, metrics };
-        }).pipe(
-          Effect.withParentSpan(parent),
-          Effect.provide(clientLayer(transport)),
-        ),
-      ),
-    );
-
-    expect(result.responses).toHaveLength(2);
-    expect(headers[0]?.get("traceparent")).toMatch(TRACEPARENT_PATTERN);
-
-    const span = telemetry.expectSpan(serverStreamingEntry.tag);
-    expect(span.kind).toBe("client");
-    expect(span.attributes.get("rpc.method")).toBe(
-      "demo.v1.TelemetryService/Watch",
-    );
-    expect(span.attributes.get("rpc.response.status_code")).toBe("OK");
-
-    expectDuration(result.metrics, "rpc.client.call.duration", {
-      "rpc.method": "demo.v1.TelemetryService/Watch",
-      "rpc.response.status_code": "OK",
-    });
-  });
 });
 
 describe("server telemetry", () => {
   const traceId = "0af7651916cd43dd8448eb211c80319c";
   const parentSpanId = "b7ad6b7169203331";
-  const incomingHeaders = {
-    traceparent: `00-${traceId}-${parentSpanId}-01`,
-  };
+  const incomingHeaders = { traceparent: `00-${traceId}-${parentSpanId}-01` };
+
+  /** The connect methods serving `implementation`. */
+  const serve = <R = never>(implementation: Implementation<R>) =>
+    serverMethods(testHandlers(implementation));
 
   it("parents the unary span to the incoming traceparent and records duration", async () => {
     const telemetry = makeTestTelemetry();
@@ -497,13 +395,9 @@ describe("server telemetry", () => {
     const result = await Effect.runPromise(
       telemetry.provide(
         Effect.gen(function* () {
-          const call = yield* serverCall(unaryEntry, {
-            kind: "unary",
-            handler: () => Effect.succeed({ ok: true }),
-          });
-
-          const response = yield* Effect.promise(() =>
-            call({}, handlerContext({ headers: incomingHeaders })),
+          const { get } = yield* serve({ get: () => Effect.succeed("ok") });
+          const response = yield* settle(
+            get!({ value: "x" }, handlerContext({ headers: incomingHeaders })),
           );
           const metrics = yield* Metric.snapshot;
           return { response, metrics };
@@ -511,19 +405,15 @@ describe("server telemetry", () => {
       ),
     );
 
-    expect(result.response).toEqual({ ok: true });
-    const span = telemetry.expectSpan(unaryEntry.tag);
+    expect(result.response).toEqual({ values: [{ value: "ok" }] });
+    const span = telemetry.expectSpan(GET);
     expect(span.kind).toBe("server");
     expect(span.attributes.get("rpc.system.name")).toBe("grpc");
-    expect(span.attributes.get("rpc.method")).toBe(
-      "demo.v1.TelemetryService/Get",
-    );
+    expect(span.attributes.get("rpc.method")).toBe("test.v1.TestService/Get");
     expect(span.attributes.get("rpc.response.status_code")).toBe("OK");
     expect(span.traceId).toBe(traceId);
-
     const parent = Option.getOrThrow(span.parent);
     expect(parent._tag).toBe("ExternalSpan");
-    expect(parent.traceId).toBe(traceId);
     expect(parent.spanId).toBe(parentSpanId);
 
     expectDuration(
@@ -532,95 +422,79 @@ describe("server telemetry", () => {
       {
         unit: "s",
         "rpc.system.name": "grpc",
-        "rpc.method": "demo.v1.TelemetryService/Get",
+        "rpc.method": "test.v1.TestService/Get",
         "rpc.response.status_code": "OK",
       },
       true,
     );
   });
 
-  it("starts a fresh trace for a malformed traceparent", async () => {
+  // Neither a missing nor a malformed parent may make the call join another
+  // trace — in particular not the span current when the routes were built.
+  it.each([
+    { incoming: "no traceparent", headers: {} },
+    {
+      // Effect's propagator rejects non-lowercase hex ids.
+      incoming: "a malformed traceparent",
+      headers: {
+        traceparent: `00-${traceId.toUpperCase()}-${parentSpanId}-01`,
+      },
+    },
+  ])("starts a fresh trace for $incoming", async ({ headers }) => {
     const telemetry = makeTestTelemetry();
 
-    const result = await Effect.runPromise(
+    await Effect.runPromise(
       telemetry.provide(
         Effect.gen(function* () {
-          const call = yield* serverCall(unaryEntry, {
-            kind: "unary",
-            handler: () => Effect.succeed({ ok: true }),
-          });
-
-          const response = yield* Effect.promise(() =>
-            call(
-              {},
-              handlerContext({
-                headers: {
-                  // Effect 4.1's propagator rejects non-lowercase hex ids; the
-                  // call must start a fresh trace instead of adopting the
-                  // malformed parent.
-                  traceparent: `00-${traceId.toUpperCase()}-${parentSpanId}-01`,
-                },
-              }),
-            ),
-          );
-          return response;
+          const { get } = yield* serve({
+            get: () => Effect.succeed("ok"),
+          }).pipe(Effect.withSpan("startup"));
+          yield* settle(get!({ value: "x" }, handlerContext({ headers })));
         }),
       ),
     );
 
-    expect(result).toEqual({ ok: true });
-    const span = telemetry.expectSpan(unaryEntry.tag);
+    const span = telemetry.expectSpan(GET);
     expect(span.traceId).not.toBe(traceId);
+    expect(span.traceId).not.toBe(telemetry.expectSpan("startup").traceId);
     expect(Option.isNone(span.parent)).toBe(true);
   });
 
   it("parents downstream client calls made from a server-streaming handler", async () => {
     const telemetry = makeTestTelemetry();
-    const { transport, headers } = fakeTransport({
-      unary: () => ({ ok: true }),
-    });
+    const { transport, headers } = fakeTransport({ unary: () => "ok" });
 
     const result = await Effect.runPromise(
       telemetry.provide(
         Effect.gen(function* () {
           const downstream = yield* Effect.provide(
-            Effect.service(GrpcInvoker.GrpcInvoker),
+            Effect.service(TestClient),
             clientLayer(transport),
           );
           // The handler fiber is spawned by the response pump; this pins the
           // pump context rehydration: the scoped server span parents the
           // downstream span.
-          const call = yield* serverCall(serverStreamingEntry, {
-            kind: "server-streaming",
-            handler: () =>
-              Stream.fromEffect(
-                downstream.unary(unaryEntry.tag, {}).pipe(Effect.orDie),
-              ),
+          const { watch } = yield* serve({
+            watch: () => Stream.fromEffect(downstream.get("x")),
           });
-          return yield* Effect.promise(async () => {
-            const responses: Array<unknown> = [];
-            for await (const value of call(
-              {},
+          return yield* settle(
+            watch!(
+              { value: "x" },
               handlerContext({ headers: incomingHeaders }),
-            )) {
-              responses.push(value);
-            }
-            return responses;
-          });
+            ),
+          );
         }),
       ),
     );
 
-    expect(result).toEqual([{ ok: true }]);
+    expect(result).toEqual({ values: [{ value: "ok" }] });
     expect(headers[0]?.get("traceparent")).toMatch(TRACEPARENT_PATTERN);
-
-    const serverSpan = telemetry.expectSpan(serverStreamingEntry.tag);
+    const serverSpan = telemetry.expectSpan(WATCH);
     expect(serverSpan.kind).toBe("server");
     expect(serverSpan.traceId).toBe(traceId);
-    // The downstream client span must be parented to the server span.
-    const clientSpan = telemetry.expectSpan(unaryEntry.tag);
+    const clientSpan = telemetry.expectSpan(GET);
     expect(clientSpan.kind).toBe("client");
-    expect(clientSpan.traceId).toBe(traceId);
+    expect(Option.getOrThrow(clientSpan.parent).spanId).toBe(serverSpan.spanId);
   });
 
   // Per semconv, server spans mark only server-fault codes as errors, so the
@@ -629,100 +503,49 @@ describe("server telemetry", () => {
     {
       status: "NOT_FOUND",
       errorType: undefined,
-      message: "missing",
       failure: () => GrpcStatusError.notFound("missing"),
     },
     {
       status: "INTERNAL",
       errorType: "INTERNAL",
-      message: "boom",
       failure: () => GrpcStatusError.internal("boom"),
     },
   ])(
     "records $status with error.type $errorType on unary failure",
-    async ({ status, errorType, message, failure }) => {
+    async ({ status, errorType, failure }) => {
       const telemetry = makeTestTelemetry();
 
       const result = await Effect.runPromise(
         telemetry.provide(
           Effect.gen(function* () {
-            const call = yield* serverCall(unaryEntry, {
-              kind: "unary",
-              handler: () => Effect.fail(failure()),
-            });
-
-            const error = yield* Effect.promise(async () => {
-              try {
-                await call({}, handlerContext());
-              } catch (cause) {
-                return cause;
-              }
-              throw new Error("Expected unary handler to fail");
-            });
+            const { get } = yield* serve({ get: () => Effect.fail(failure()) });
+            const { error } = yield* settle(
+              get!({ value: "x" }, handlerContext()),
+            );
             const metrics = yield* Metric.snapshot;
             return { error, metrics };
           }),
         ),
       );
 
-      expect(result.error).toMatchObject({ rawMessage: message });
-      const span = telemetry.expectSpan(unaryEntry.tag);
+      expect(result.error).toMatchObject({ message: failure().message });
+      const span = telemetry.expectSpan(GET);
       expect(span.attributes.get("rpc.response.status_code")).toBe(status);
       expect(span.attributes.get("error.type")).toBe(errorType);
-
       const duration = expectDuration(
         result.metrics,
         "rpc.server.call.duration",
-        {
-          "rpc.method": "demo.v1.TelemetryService/Get",
-          "rpc.response.status_code": status,
-        },
+        { "rpc.method": GET, "rpc.response.status_code": status },
       );
       expect(duration.attributes?.["error.type"]).toBe(errorType);
     },
   );
 
-  // Regression pin for the client-abort span path: on abort, the connect
-  // signal must interrupt only the handler body — the spanned effect has to
-  // survive long enough to record `cancelled` while the span is open. The
-  // OTLP exporter serializes a span inside `end()`, so a status attribute
-  // written after an interrupt-torn span end never leaves the process.
-  const abortedEffectCall = (
-    entry: GrpcMethodEntry,
-    handler: (
-      interrupted: Deferred.Deferred<boolean>,
-    ) => GrpcServerProtocol.GrpcHandler,
-    request: () => unknown,
-  ) =>
-    Effect.gen(function* () {
-      const interrupted = yield* Deferred.make<boolean>();
-      const call = yield* serverCall(entry, handler(interrupted));
-      const abort = new AbortController();
-
-      const error = yield* Effect.promise(async () => {
-        const pending = call(
-          request(),
-          handlerContext({ signal: abort.signal }),
-        );
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        abort.abort();
-        try {
-          await pending;
-        } catch (cause) {
-          return GrpcStatusError.fromConnectError(cause);
-        }
-        throw new Error("Expected the aborted call to fail");
-      });
-      const handlerInterrupted = yield* Deferred.await(interrupted);
-      const metrics = yield* Metric.snapshot;
-      return { error, handlerInterrupted, metrics };
-    });
-
   const expectCancelledSpanEnd = (
     telemetry: ReturnType<typeof makeTestTelemetry>,
-    tag: string,
+    name: string,
   ) => {
-    const span = telemetry.expectSpan(tag);
+    const span = telemetry.expectSpan(name);
     const end = telemetry.endState(span);
     // The status must already be on the span when it ends...
     expect(end.attributesAtEnd.get("rpc.response.status_code")).toBe(
@@ -738,75 +561,55 @@ describe("server telemetry", () => {
     expect(spanEndExit(span)._tag).toBe("Success");
   };
 
-  it("records CANCELLED while the span is open when the client aborts a unary call", async () => {
-    const telemetry = makeTestTelemetry();
+  // Regression pin for the client-abort span path: on abort, the connect
+  // signal must interrupt only the handler body — the spanned effect has to
+  // survive long enough to record `cancelled` while the span is open. The
+  // OTLP exporter serializes a span inside `end()`, so a status attribute
+  // written after an interrupt-torn span end never leaves the process.
+  it.each([
+    { name: GET, method: "get", request: () => ({ value: "1" }) },
+    { name: UPLOAD, method: "upload", request: () => messages("1") },
+  ] as const)(
+    "records CANCELLED while the span is open when the client aborts $name",
+    async ({ name, method, request }) => {
+      const telemetry = makeTestTelemetry();
 
-    const result = await Effect.runPromise(
-      telemetry.provide(
-        abortedEffectCall(
-          unaryEntry,
-          (interrupted) => ({
-            kind: "unary",
-            handler: () =>
+      const result = await Effect.runPromise(
+        telemetry.provide(
+          Effect.gen(function* () {
+            const interrupted = yield* Deferred.make<boolean>();
+            const never = () =>
               Effect.never.pipe(
-                Effect.onInterrupt(() =>
-                  Deferred.succeed(interrupted, true).pipe(Effect.asVoid),
-                ),
+                Effect.onInterrupt(() => Deferred.succeed(interrupted, true)),
+              );
+            const methods = yield* serve({ get: never, upload: never });
+            const abort = new AbortController();
+            const pending = settle(
+              methods[method]!(
+                request(),
+                handlerContext({ signal: abort.signal }),
               ),
+            );
+            setTimeout(() => abort.abort(), 10);
+            const { error } = yield* pending;
+            const handlerInterrupted = yield* Deferred.await(interrupted);
+            const metrics = yield* Metric.snapshot;
+            return { error, handlerInterrupted, metrics };
           }),
-          () => ({}),
         ),
-      ),
-    );
+      );
 
-    expect(result.error).toMatchObject({ code: "cancelled" });
-    expect(result.handlerInterrupted).toBe(true);
-    expectCancelledSpanEnd(telemetry, unaryEntry.tag);
-
-    const duration = expectDuration(
-      result.metrics,
-      "rpc.server.call.duration",
-      {
-        "rpc.method": "demo.v1.TelemetryService/Get",
-        "rpc.response.status_code": "CANCELLED",
-      },
-    );
-    expect(duration.attributes?.["error.type"]).toBeUndefined();
-  });
-
-  it("records CANCELLED while the span is open when the client aborts a client-streaming call", async () => {
-    const telemetry = makeTestTelemetry();
-
-    const result = await Effect.runPromise(
-      telemetry.provide(
-        abortedEffectCall(
-          clientStreamingEntry,
-          (interrupted) => ({
-            kind: "client-streaming",
-            handler: () =>
-              Effect.never.pipe(
-                Effect.onInterrupt(() =>
-                  Deferred.succeed(interrupted, true).pipe(Effect.asVoid),
-                ),
-              ),
-          }),
-          () =>
-            (async function* () {
-              yield { id: "1" };
-            })(),
-        ),
-      ),
-    );
-
-    expect(result.error).toMatchObject({ code: "cancelled" });
-    expect(result.handlerInterrupted).toBe(true);
-    expectCancelledSpanEnd(telemetry, clientStreamingEntry.tag);
-
-    expectDuration(result.metrics, "rpc.server.call.duration", {
-      "rpc.method": "demo.v1.TelemetryService/Upload",
-      "rpc.response.status_code": "CANCELLED",
-    });
-  });
+      expect(result.error).toMatchObject({ code: "cancelled" });
+      expect(result.handlerInterrupted).toBe(true);
+      expectCancelledSpanEnd(telemetry, name);
+      const duration = expectDuration(
+        result.metrics,
+        "rpc.server.call.duration",
+        { "rpc.method": name, "rpc.response.status_code": "CANCELLED" },
+      );
+      expect(duration.attributes?.["error.type"]).toBeUndefined();
+    },
+  );
 
   // Regression pin for the pump path: a handler stream failing with an
   // interrupt-only cause (the handler interrupting itself, not a client
@@ -819,45 +622,28 @@ describe("server telemetry", () => {
     const result = await Effect.runPromise(
       telemetry.provide(
         Effect.gen(function* () {
-          const call = yield* serverCall(serverStreamingEntry, {
-            kind: "server-streaming",
-            handler: () =>
-              Stream.make({ sequence: 1 }).pipe(
+          const { watch } = yield* serve({
+            watch: () =>
+              Stream.make("1").pipe(
                 Stream.concat(Stream.fromEffect(Effect.interrupt)),
               ),
           });
-
-          const outcome = yield* Effect.promise(async () => {
-            const received: Array<unknown> = [];
-            try {
-              for await (const value of call({}, handlerContext())) {
-                received.push(value);
-              }
-            } catch (cause) {
-              return {
-                received,
-                error: GrpcStatusError.fromConnectError(cause),
-              };
-            }
-            throw new Error("Expected the interrupted handler stream to fail");
-          });
+          const outcome = yield* settle(
+            watch!({ value: "x" }, handlerContext()),
+          );
           const metrics = yield* Metric.snapshot;
           return { outcome, metrics };
         }),
       ),
     );
 
-    expect(result.outcome.received).toEqual([{ sequence: 1 }]);
+    expect(result.outcome.values).toEqual([{ value: "1" }]);
     expect(result.outcome.error).toMatchObject({ code: "cancelled" });
-    expectCancelledSpanEnd(telemetry, serverStreamingEntry.tag);
-
+    expectCancelledSpanEnd(telemetry, WATCH);
     const duration = expectDuration(
       result.metrics,
       "rpc.server.call.duration",
-      {
-        "rpc.method": "demo.v1.TelemetryService/Watch",
-        "rpc.response.status_code": "CANCELLED",
-      },
+      { "rpc.method": WATCH, "rpc.response.status_code": "CANCELLED" },
     );
     expect(duration.attributes?.["error.type"]).toBeUndefined();
   });
@@ -868,32 +654,20 @@ describe("server telemetry", () => {
     const result = await Effect.runPromise(
       telemetry.provide(
         Effect.gen(function* () {
-          const call = yield* serverCall(bidiStreamingEntry, {
-            kind: "bidi-streaming",
-            handler: (requests) =>
+          const { chat } = yield* serve({
+            chat: (requests) =>
               Stream.mapEffect(requests, (request) =>
-                (request as { readonly id: string }).id === "boom"
+                request === "boom"
                   ? Effect.fail(GrpcStatusError.notFound("boom"))
                   : Effect.succeed(request),
               ),
           });
-
-          const error = yield* Effect.promise(async () => {
-            try {
-              for await (const value of call(
-                (async function* () {
-                  yield { id: "1" };
-                  yield { id: "boom" };
-                })(),
-                handlerContext({ headers: incomingHeaders }),
-              )) {
-                void value;
-              }
-            } catch (cause) {
-              return GrpcStatusError.fromConnectError(cause);
-            }
-            throw new Error("Expected bidi handler failure");
-          });
+          const { error } = yield* settle(
+            chat!(
+              messages("1", "boom"),
+              handlerContext({ headers: incomingHeaders }),
+            ),
+          );
           const metrics = yield* Metric.snapshot;
           return { error, metrics };
         }),
@@ -901,110 +675,73 @@ describe("server telemetry", () => {
     );
 
     expect(result.error).toMatchObject({ code: "not_found" });
-    const span = telemetry.expectSpan(bidiStreamingEntry.tag);
+    const span = telemetry.expectSpan(CHAT);
     expect(span.kind).toBe("server");
     expect(span.attributes.get("rpc.response.status_code")).toBe("NOT_FOUND");
     // Per semconv, server spans mark only server-fault codes as errors.
     expect(span.attributes.get("error.type")).toBeUndefined();
-    const parent = Option.getOrThrow(span.parent);
-    expect(parent.traceId).toBe(traceId);
-
+    expect(Option.getOrThrow(span.parent).traceId).toBe(traceId);
     const duration = expectDuration(
       result.metrics,
       "rpc.server.call.duration",
-      {
-        "rpc.method": "demo.v1.TelemetryService/Chat",
-        "rpc.response.status_code": "NOT_FOUND",
-      },
+      { "rpc.method": CHAT, "rpc.response.status_code": "NOT_FOUND" },
     );
     expect(duration.attributes?.["error.type"]).toBeUndefined();
   });
 
-  // Regression pin for `handlersEffect`: it captures the whole build-time
-  // context, and before the fix that was provided *over* the per-call
-  // context — a handler built under a startup span then observed that
-  // (already ended) span instead of the gRPC server span, breaking
-  // child-span parenting and incoming trace propagation.
-  it("keeps request-local tracing over build-time context captured by handlersEffect", async () => {
+  // `toRoutes` captures the context it is run in — typically during server
+  // startup, under whatever span is current then. Handlers must still resolve
+  // their build-time requirements from it, while their spans parent to the
+  // per-call server span on the incoming trace, not to the startup span.
+  it("keeps request-local tracing over the context captured at startup", async () => {
     const telemetry = makeTestTelemetry();
+    class BuildDep extends Context.Service<BuildDep, string>()(
+      "effect-grpc-test/BuildDep",
+    ) {}
 
     const result = await Effect.runPromise(
       telemetry.provide(
         Effect.gen(function* () {
-          // Build the handlers the way `serveAll` does during startup:
-          // under an ambient (bootstrap) span, with a build-time dependency.
-          const handlers = yield* GrpcServerProtocol.handlersEffect({
-            [unaryEntry.tag]: {
-              kind: "unary",
-              handler: () =>
-                Effect.gen(function* () {
-                  const dep = yield* Effect.service(BuildDep);
-                  yield* Effect.void.pipe(
-                    Effect.withSpan("handler-child-unary"),
-                  );
-                  return { origin: dep.origin };
-                }),
-            },
-            [serverStreamingEntry.tag]: {
-              kind: "server-streaming",
-              handler: () =>
-                Stream.fromEffect(
-                  Effect.void.pipe(
-                    Effect.withSpan("handler-child-stream"),
-                    Effect.as({ ok: true }),
-                  ),
+          const { get, watch } = yield* serve({
+            get: () =>
+              Effect.service(BuildDep).pipe(
+                Effect.tap(Effect.void.pipe(Effect.withSpan("child-get"))),
+              ),
+            watch: () =>
+              Stream.fromEffect(
+                Effect.void.pipe(
+                  Effect.withSpan("child-watch"),
+                  Effect.as("ok"),
                 ),
-            },
+              ),
           }).pipe(
-            Effect.withSpan("bootstrap"),
-            Effect.provideService(BuildDep, { origin: "build" }),
+            Effect.withSpan("startup"),
+            Effect.provideService(BuildDep, "build"),
           );
-
-          const implementation = yield* serverImplementation(
-            [unaryEntry, serverStreamingEntry],
-            handlers,
-          );
-
-          const unaryResponse = yield* Effect.promise(() =>
-            (implementation[unaryEntry.localName] as ServerCall)(
-              {},
-              handlerContext({ headers: incomingHeaders }),
-            ),
-          );
-          yield* Effect.promise(async () => {
-            for await (const value of (
-              implementation[serverStreamingEntry.localName] as ServerCall
-            )({}, handlerContext({ headers: incomingHeaders }))) {
-              void value;
-            }
-          });
-          return unaryResponse;
+          const context = () => handlerContext({ headers: incomingHeaders });
+          const response = yield* settle(get!({ value: "x" }, context()));
+          yield* settle(watch!({ value: "x" }, context()));
+          return response;
         }),
       ),
     );
 
-    // The build-time dependency must still resolve for the handler...
-    expect(result).toEqual({ origin: "build" });
-    // ...while spans created by the handler parent to the per-call server
-    // span on the incoming trace, not to the bootstrap span.
-    const unaryServerSpan = telemetry.expectSpan(unaryEntry.tag);
-    const unaryChild = telemetry.expectSpan("handler-child-unary");
-    expect(unaryChild.traceId).toBe(traceId);
-    expect(Option.getOrThrow(unaryChild.parent).spanId).toBe(
-      unaryServerSpan.spanId,
-    );
-
-    const streamServerSpan = telemetry.expectSpan(serverStreamingEntry.tag);
-    const streamChild = telemetry.expectSpan("handler-child-stream");
-    expect(streamChild.traceId).toBe(traceId);
-    expect(Option.getOrThrow(streamChild.parent).spanId).toBe(
-      streamServerSpan.spanId,
-    );
+    expect(result).toEqual({ values: [{ value: "build" }] });
+    for (const [server, child] of [
+      [GET, "child-get"],
+      [WATCH, "child-watch"],
+    ]) {
+      const childSpan = telemetry.expectSpan(child!);
+      expect(childSpan.traceId).toBe(traceId);
+      expect(Option.getOrThrow(childSpan.parent).spanId).toBe(
+        telemetry.expectSpan(server!).spanId,
+      );
+    }
   });
 
-  // Regression pin for the stream-call boundary: the bidi adapter invokes
-  // user handler code eagerly, so a synchronous throw used to escape before
-  // the try/finally that closes the span scope — surfacing as UNKNOWN to the
+  // Regression pin for the stream-call boundary: connect invokes user
+  // handler code eagerly, so a synchronous throw used to escape before the
+  // try/finally that closes the span scope — surfacing as UNKNOWN to the
   // client and leaking the server span.
   it("maps a synchronously throwing bidi handler to INTERNAL and still closes the span", async () => {
     const telemetry = makeTestTelemetry();
@@ -1012,28 +749,14 @@ describe("server telemetry", () => {
     const result = await Effect.runPromise(
       telemetry.provide(
         Effect.gen(function* () {
-          const call = yield* serverCall(bidiStreamingEntry, {
-            kind: "bidi-streaming",
-            handler: () => {
+          const { chat } = yield* serve({
+            chat: () => {
               throw new Error("sync defect");
             },
           });
-
-          const error = yield* Effect.promise(async () => {
-            try {
-              for await (const value of call(
-                (async function* () {
-                  yield { id: "1" };
-                })(),
-                handlerContext(),
-              )) {
-                void value;
-              }
-            } catch (cause) {
-              return GrpcStatusError.fromConnectError(cause);
-            }
-            throw new Error("Expected the throwing bidi handler to fail");
-          });
+          const { error } = yield* settle(
+            chat!(messages("1"), handlerContext()),
+          );
           const metrics = yield* Metric.snapshot;
           return { error, metrics };
         }),
@@ -1041,7 +764,7 @@ describe("server telemetry", () => {
     );
 
     expect(result.error).toMatchObject({ code: "internal" });
-    const span = telemetry.expectSpan(bidiStreamingEntry.tag);
+    const span = telemetry.expectSpan(CHAT);
     // `endState` throws when the span never ended (the leaked-scope case).
     const end = telemetry.endState(span);
     expect(end.attributesAtEnd.get("rpc.response.status_code")).toBe(
@@ -1051,9 +774,8 @@ describe("server telemetry", () => {
     expect(end.attributesAfterEnd).toEqual([]);
     // A server-fault code ends the span in an error state.
     expect(spanEndExit(span)._tag).toBe("Failure");
-
     expectDuration(result.metrics, "rpc.server.call.duration", {
-      "rpc.method": "demo.v1.TelemetryService/Chat",
+      "rpc.method": CHAT,
       "rpc.response.status_code": "INTERNAL",
       "error.type": "INTERNAL",
     });
@@ -1064,82 +786,51 @@ describe("server telemetry", () => {
   // plain client cancel carries no such reason. Regression pins: the server
   // must surface DEADLINE_EXCEEDED — a server-fault status per the repo's
   // semconv subset — instead of collapsing every abort into CANCELLED.
-  const deadlineAbort = () => {
-    const controller = new AbortController();
-    const expire = () =>
-      controller.abort(
-        new ConnectError("the operation timed out", Code.DeadlineExceeded),
-      );
-    return { signal: controller.signal, expire };
-  };
-
   it.each([
-    {
-      shape: "unary call",
-      entry: unaryEntry,
-      handler: {
-        kind: "unary",
-        handler: () => Effect.never,
-      } satisfies GrpcServerProtocol.GrpcHandler,
-      // The call rejects with the deadline status connect wrote.
-      drive: async (
-        call: ServerCall,
-        context: HandlerContext,
-      ): Promise<unknown> => {
-        try {
-          await call({}, context);
-        } catch (cause) {
-          return GrpcStatusError.fromConnectError(cause);
-        }
-        throw new Error("Expected the deadline expiry to fail the call");
-      },
-      expectOutcome: (outcome: unknown) =>
-        expect(outcome).toMatchObject({ code: "deadline_exceeded" }),
-    },
-    {
-      shape: "server stream",
-      entry: serverStreamingEntry,
-      handler: {
-        kind: "server-streaming",
-        handler: () => Stream.never,
-      } satisfies GrpcServerProtocol.GrpcHandler,
-      // On expiry the pump closes the handler and the generator ends
-      // cleanly — connect itself writes the deadline trailer.
-      drive: async (
-        call: ServerCall,
-        context: HandlerContext,
-      ): Promise<unknown> => {
-        const values: Array<unknown> = [];
-        for await (const value of call({}, context)) {
-          values.push(value);
-        }
-        return values;
-      },
-      expectOutcome: (outcome: unknown) => expect(outcome).toEqual([]),
-    },
-  ])(
-    "records DEADLINE_EXCEEDED when connect's deadline aborts a $shape",
-    async ({ entry, handler, drive, expectOutcome }) => {
+    // The call rejects with the deadline status.
+    { name: GET, method: "get", outcome: { code: "deadline_exceeded" } },
+    // The pump closes the handler and the generator ends cleanly — connect
+    // itself writes the deadline trailer.
+    { name: WATCH, method: "watch", outcome: undefined },
+  ] as const)(
+    "records DEADLINE_EXCEEDED when connect's deadline aborts $name",
+    async ({ name, method, outcome }) => {
       const telemetry = makeTestTelemetry();
 
       const result = await Effect.runPromise(
         telemetry.provide(
           Effect.gen(function* () {
-            const call = yield* serverCall(entry, handler);
-            const { signal, expire } = deadlineAbort();
-            setTimeout(expire, 10);
-
-            const outcome = yield* Effect.promise(() =>
-              drive(call, handlerContext({ signal })),
+            const methods = yield* serve({
+              get: () => Effect.never,
+              watch: () => Stream.never,
+            });
+            const controller = new AbortController();
+            setTimeout(
+              () =>
+                controller.abort(
+                  new ConnectError(
+                    "the operation timed out",
+                    Code.DeadlineExceeded,
+                  ),
+                ),
+              10,
+            );
+            const settled = yield* settle(
+              methods[method]!(
+                { value: "x" },
+                handlerContext({ signal: controller.signal }),
+              ),
             );
             const metrics = yield* Metric.snapshot;
-            return { outcome, metrics };
+            return { settled, metrics };
           }),
         ),
       );
 
-      expectOutcome(result.outcome);
-      const span = telemetry.expectSpan(entry.tag);
+      expect(result.settled.error).toEqual(
+        outcome && expect.objectContaining(outcome),
+      );
+      const span = telemetry.expectSpan(name);
       const end = telemetry.endState(span);
       expect(end.attributesAtEnd.get("rpc.response.status_code")).toBe(
         "DEADLINE_EXCEEDED",
@@ -1148,9 +839,8 @@ describe("server telemetry", () => {
       expect(end.attributesAfterEnd).toEqual([]);
       // deadline_exceeded is a server fault: the span ends in an error state.
       expect(spanEndExit(span)._tag).toBe("Failure");
-
       expectDuration(result.metrics, "rpc.server.call.duration", {
-        "rpc.method": entry.tag,
+        "rpc.method": name,
         "rpc.response.status_code": "DEADLINE_EXCEEDED",
         "error.type": "DEADLINE_EXCEEDED",
       });
@@ -1282,6 +972,10 @@ const expectDuration = (
   return duration;
 };
 
+/**
+ * A connect `Transport` answering from `behavior`, capturing the request
+ * headers of every call. `unary` returns the response's `StringValue` value.
+ */
 const fakeTransport = (behavior: {
   readonly unary?: (header: Headers, signal?: AbortSignal) => unknown;
   readonly stream?: (
@@ -1295,15 +989,14 @@ const fakeTransport = (behavior: {
       _method: unknown,
       signal: AbortSignal | undefined,
       _timeoutMs: number | undefined,
-      header: HeadersImport | undefined,
-      _input: unknown,
+      header: ConstructorParameters<typeof Headers>[0],
     ) {
       const captured = new Headers(header);
       headers.push(captured);
-      const message = await behavior.unary!(captured, signal);
+      const value = await behavior.unary!(captured, signal);
       return {
         stream: false,
-        message,
+        message: { value },
         header: new Headers(),
         trailer: new Headers(),
       };
@@ -1312,15 +1005,14 @@ const fakeTransport = (behavior: {
       _method: unknown,
       _signal: AbortSignal | undefined,
       _timeoutMs: number | undefined,
-      header: HeadersImport | undefined,
+      header: ConstructorParameters<typeof Headers>[0],
       input: AsyncIterable<unknown>,
     ) {
       const captured = new Headers(header);
       headers.push(captured);
-      const message = behavior.stream!(input, captured);
       return {
         stream: true,
-        message,
+        message: behavior.stream!(input, captured),
         header: new Headers(),
         trailer: new Headers(),
       };
@@ -1329,60 +1021,13 @@ const fakeTransport = (behavior: {
   return { transport, headers };
 };
 
+/** `TestClient` over `transport`, reporting `serverAddress` in telemetry. */
 const clientLayer = (
   transport: Transport,
   serverAddress = new URL("http://api.example.com:8443"),
 ) =>
-  GrpcClientProtocol.layerFromTransport({
-    registry: new Map([
-      [unaryEntry.tag, unaryEntry],
-      [serverStreamingEntry.tag, serverStreamingEntry],
-      [clientStreamingEntry.tag, clientStreamingEntry],
-      [bidiStreamingEntry.tag, bidiStreamingEntry],
-    ]),
-    transport,
-    serverAddress,
-  });
-
-/** Build-time handler dependency for the `handlersEffect` regression test. */
-const BuildDep = Context.Service<{ readonly origin: string }>(
-  "effect-grpc-test/BuildDep",
-);
-
-const {
-  unary: unaryEntry,
-  serverStreaming: serverStreamingEntry,
-  clientStreaming: clientStreamingEntry,
-  bidiStreaming: bidiStreamingEntry,
-} = methodEntries("demo.v1.TelemetryService");
-
-/**
- * A connect method implementation captured from the server protocol. The
- * intersection lets one type cover every call shape: effect-shaped calls are
- * awaited, stream-shaped calls are iterated.
- */
-type ServerCall = (
-  request: unknown,
-  context: HandlerContext,
-) => Promise<unknown> & AsyncIterable<unknown>;
-
-/** Builds the connect implementations of `entries` behind `handlers`. */
-const serverImplementation = (
-  entries: ReadonlyArray<GrpcMethodEntry>,
-  handlers: GrpcServerProtocol.GrpcHandlers,
-): Effect.Effect<ServiceImplementation> =>
-  GrpcServerProtocol.make({
-    registry: new Map(entries.map((entry) => [entry.tag, entry])),
-    handlers,
-  }).pipe(Effect.map(({ routes }) => captureImplementation(routes)));
-
-/** The connect implementation of a single method served by `handler`. */
-const serverCall = (
-  entry: GrpcMethodEntry,
-  handler: GrpcServerProtocol.GrpcHandler,
-): Effect.Effect<ServerCall> =>
-  serverImplementation([entry], new Map([[entry.tag, handler]])).pipe(
-    Effect.map(
-      (implementation) => implementation[entry.localName] as ServerCall,
+  TestClient.layer.pipe(
+    Layer.provide(
+      GrpcClient.layerProtocolConnect({ transport, serverAddress }),
     ),
   );

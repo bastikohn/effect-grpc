@@ -2,140 +2,74 @@
 // @generated from file features/v1/showcase.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema, Stream } from "effect";
-import { FeatureUserSchema } from "./common_effect_grpc.js";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcSchema, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { FeatureShowcaseService } from "./showcase_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { FeatureUser } from "./common_effect_grpc.js";
+import { GrpcClient, GrpcSchema, GrpcService } from "@effect-grpc/effect-grpc";
+import { FeatureShowcaseService as FeatureShowcaseService$1 } from "./showcase_pb.js";
 
-export const UserStateSchema = Schema.Number;
-export type UserState = number;
+export const UserState = Schema.Number;
+export type UserState = typeof UserState.Type;
 
-export const FeatureRequestSchema = Schema.Struct({
-  tags: Schema.Array(Schema.String),
-  scores: Schema.Array(Schema.Number),
-  notes: Schema.Array(Schema.suspend((): typeof NoteSchema => NoteSchema)),
-  state: UserStateSchema,
-  owner: Schema.optional(FeatureUserSchema),
-  labels: Schema.Record(Schema.String, Schema.String),
-  counts: Schema.Record(Schema.String, Schema.Number),
-  reviewers: Schema.Record(Schema.String, Schema.suspend((): typeof LocalUserSchema => LocalUserSchema)),
-  createdAt: Schema.optional(GrpcSchema.Timestamp),
-  ttl: Schema.optional(GrpcSchema.Duration),
-  payload: Schema.Uint8Array,
-  sequence: Schema.BigInt,
-  contact: Schema.Union([Schema.Struct({ case: Schema.Literal("contactEmail"), value: Schema.String }), Schema.Struct({ case: Schema.Literal("contactUser"), value: Schema.suspend((): typeof LocalUserSchema => LocalUserSchema) }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
+export class FeatureRequest extends Schema.Opaque<FeatureRequest>()(
+  Schema.Struct({
+    tags: Schema.Array(Schema.String),
+    scores: Schema.Array(Schema.Number),
+    notes: Schema.Array(Schema.suspend((): typeof Note => Note)),
+    state: UserState,
+    owner: Schema.optional(FeatureUser),
+    labels: Schema.Record(Schema.String, Schema.String),
+    counts: Schema.Record(Schema.String, Schema.Number),
+    reviewers: Schema.Record(Schema.String, Schema.suspend((): typeof LocalUser => LocalUser)),
+    createdAt: Schema.optional(GrpcSchema.Timestamp),
+    ttl: Schema.optional(GrpcSchema.Duration),
+    payload: Schema.Uint8Array,
+    sequence: Schema.BigInt,
+    contact: Schema.Union([Schema.Struct({ case: Schema.Literal("contactEmail"), value: Schema.String }), Schema.Struct({ case: Schema.Literal("contactUser"), value: Schema.suspend((): typeof LocalUser => LocalUser) }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
+  }),
+) {}
+
+export class FeatureResponse extends Schema.Opaque<FeatureResponse>()(
+  Schema.Struct({
+    request: Schema.optional(Schema.suspend((): typeof FeatureRequest => FeatureRequest)),
+    summary: Schema.String,
+  }),
+) {}
+
+export class Note extends Schema.Opaque<Note>()(
+  Schema.Struct({
+    text: Schema.String,
+  }),
+) {}
+
+export class UploadSummary extends Schema.Opaque<UploadSummary>()(
+  Schema.Struct({
+    count: Schema.Number,
+    joined: Schema.String,
+  }),
+) {}
+
+export class ChatMessage extends Schema.Opaque<ChatMessage>()(
+  Schema.Struct({
+    text: Schema.String,
+    sequence: Schema.Number,
+  }),
+) {}
+
+export class LocalUser extends Schema.Opaque<LocalUser>()(
+  Schema.Struct({
+    id: Schema.String,
+    role: Schema.String,
+  }),
+) {}
+
+export const FeatureShowcaseService = GrpcService.make(FeatureShowcaseService$1, {
+  describe: { input: FeatureRequest, output: FeatureResponse },
+  uploadNotes: { input: Note, output: UploadSummary },
+  chat: { input: ChatMessage, output: ChatMessage },
 });
-export type FeatureRequest = Schema.Schema.Type<typeof FeatureRequestSchema>;
 
-export const FeatureResponseSchema = Schema.Struct({
-  request: Schema.optional(Schema.suspend((): typeof FeatureRequestSchema => FeatureRequestSchema)),
-  summary: Schema.String,
-});
-export type FeatureResponse = Schema.Schema.Type<typeof FeatureResponseSchema>;
-
-export const NoteSchema = Schema.Struct({
-  text: Schema.String,
-});
-export type Note = Schema.Schema.Type<typeof NoteSchema>;
-
-export const UploadSummarySchema = Schema.Struct({
-  count: Schema.Number,
-  joined: Schema.String,
-});
-export type UploadSummary = Schema.Schema.Type<typeof UploadSummarySchema>;
-
-export const ChatMessageSchema = Schema.Struct({
-  text: Schema.String,
-  sequence: Schema.Number,
-});
-export type ChatMessage = Schema.Schema.Type<typeof ChatMessageSchema>;
-
-export const LocalUserSchema = Schema.Struct({
-  id: Schema.String,
-  role: Schema.String,
-});
-export type LocalUser = Schema.Schema.Type<typeof LocalUserSchema>;
-
-export const FeatureShowcaseServiceGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.FeatureShowcaseService/Describe",
-    {
-      kind: "unary",
-      tag: "features.v1.FeatureShowcaseService/Describe",
-      service: FeatureShowcaseService,
-      localName: "describe",
-      payloadSchema: FeatureRequestSchema,
-      successSchema: FeatureResponseSchema,
-    },
-  ],
-  [
-    "features.v1.FeatureShowcaseService/UploadNotes",
-    {
-      kind: "client-streaming",
-      tag: "features.v1.FeatureShowcaseService/UploadNotes",
-      service: FeatureShowcaseService,
-      localName: "uploadNotes",
-      payloadSchema: NoteSchema,
-      successSchema: UploadSummarySchema,
-    },
-  ],
-  [
-    "features.v1.FeatureShowcaseService/Chat",
-    {
-      kind: "bidi-streaming",
-      tag: "features.v1.FeatureShowcaseService/Chat",
-      service: FeatureShowcaseService,
-      localName: "chat",
-      payloadSchema: ChatMessageSchema,
-      successSchema: ChatMessageSchema,
-    },
-  ],
-]);
-
-export type FeatureShowcaseServiceClientError = GrpcStatusError.GrpcStatusError;
-
-export interface FeatureShowcaseServiceClientService {
-  readonly describe: (request: FeatureRequest, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<FeatureResponse, FeatureShowcaseServiceClientError>;
-  readonly uploadNotes: <E>(requests: Stream.Stream<Note, E>, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<UploadSummary, FeatureShowcaseServiceClientError | E>;
-  readonly chat: <E>(requests: Stream.Stream<ChatMessage, E>, options?: CodegenSupport.GrpcCallOptions) => Stream.Stream<ChatMessage, FeatureShowcaseServiceClientError | E>;
+export class FeatureShowcaseServiceClient extends Context.Service<FeatureShowcaseServiceClient, GrpcClient.Client<typeof FeatureShowcaseService>>()("features.v1.FeatureShowcaseService/Client") {
+  static readonly layer = Layer.effect(FeatureShowcaseServiceClient, GrpcClient.make(FeatureShowcaseService));
+  static readonly layerTest = GrpcClient.layerTest(FeatureShowcaseServiceClient, FeatureShowcaseService);
 }
-
-const makeFeatureShowcaseServiceClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    describe: ((request, options) => invoker.unary("features.v1.FeatureShowcaseService/Describe", request, options)) as FeatureShowcaseServiceClientService["describe"],
-    uploadNotes: ((requests, options) => invoker.clientStream("features.v1.FeatureShowcaseService/UploadNotes", requests, options)) as FeatureShowcaseServiceClientService["uploadNotes"],
-    chat: ((requests, options) => invoker.bidiStream("features.v1.FeatureShowcaseService/Chat", requests, options)) as FeatureShowcaseServiceClientService["chat"],
-  } satisfies FeatureShowcaseServiceClientService;
-});
-
-export class FeatureShowcaseServiceClient extends Context.Service<FeatureShowcaseServiceClient, FeatureShowcaseServiceClientService>()("features.v1.FeatureShowcaseService/FeatureShowcaseServiceClient", {
-  make: makeFeatureShowcaseServiceClient,
-}) {}
-
-export const FeatureShowcaseServiceClientLayer = Layer.effect(FeatureShowcaseServiceClient, FeatureShowcaseServiceClient.make);
-
-export interface FeatureShowcaseServiceImplementation<R = never> {
-  readonly describe: (request: FeatureRequest, context: CodegenSupport.GrpcServerContext) => Effect.Effect<FeatureResponse, GrpcStatusError.GrpcStatusError, R>;
-  readonly uploadNotes: (requests: Stream.Stream<Note, GrpcStatusError.GrpcStatusError>, context: CodegenSupport.GrpcServerContext) => Effect.Effect<UploadSummary, GrpcStatusError.GrpcStatusError, R>;
-  readonly chat: (requests: Stream.Stream<ChatMessage, GrpcStatusError.GrpcStatusError>, context: CodegenSupport.GrpcServerContext) => Stream.Stream<ChatMessage, GrpcStatusError.GrpcStatusError, R>;
-}
-
-export const FeatureShowcaseServiceHandlers = <R>(
-  implementation: FeatureShowcaseServiceImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.FeatureShowcaseService/Describe": {
-      kind: "unary",
-      handler: (request, context) => implementation.describe(request as FeatureRequest, context),
-    },
-    "features.v1.FeatureShowcaseService/UploadNotes": {
-      kind: "client-streaming",
-      handler: (requests, context) => implementation.uploadNotes(requests as Stream.Stream<Note, GrpcStatusError.GrpcStatusError>, context),
-    },
-    "features.v1.FeatureShowcaseService/Chat": {
-      kind: "bidi-streaming",
-      handler: (requests, context) => implementation.chat(requests as Stream.Stream<ChatMessage, GrpcStatusError.GrpcStatusError>, context),
-    },
-  });
 

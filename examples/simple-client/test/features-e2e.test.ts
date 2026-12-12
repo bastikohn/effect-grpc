@@ -12,25 +12,21 @@ import {
 } from "effect";
 import { describe, expect, it } from "vitest";
 
-import { GrpcClientProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { GrpcServer, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import {
+  UserService,
   UserServiceClient,
-  UserServiceClientLayer,
-  UserServiceGrpcRegistry,
-  UserServiceHandlers,
-  type UserServiceImplementation,
 } from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
 import {
+  FeatureShowcaseService,
   FeatureShowcaseServiceClient,
-  FeatureShowcaseServiceClientLayer,
-  FeatureShowcaseServiceGrpcRegistry,
-  FeatureShowcaseServiceHandlers,
   type FeatureRequest,
-  type FeatureShowcaseServiceImplementation,
 } from "@effect-grpc/simple-proto/generated/features/v1/showcase_effect_grpc";
-import { FeatureShowcaseService } from "@effect-grpc/simple-proto/generated/features/v1/showcase_pb";
+import { FeatureShowcaseService as FeatureShowcaseServicePb } from "@effect-grpc/simple-proto/generated/features/v1/showcase_pb";
 
-import { withServer as serve } from "./support.ts";
+import { protocol, withServer as serve } from "./support.ts";
+
+type Implementation = GrpcServer.Implementation<typeof FeatureShowcaseService>;
 
 const featureRequest = (): FeatureRequest => ({
   tags: ["alpha", "beta"],
@@ -48,7 +44,7 @@ const featureRequest = (): FeatureRequest => ({
   contact: { case: "contactUser", value: { id: "user-1", role: "owner" } },
 });
 
-const implementation: FeatureShowcaseServiceImplementation = {
+const implementation: Implementation = {
   describe: (request) =>
     Effect.succeed({
       request,
@@ -90,7 +86,7 @@ const implementation: FeatureShowcaseServiceImplementation = {
     ),
 };
 
-const userImplementation: UserServiceImplementation = {
+const UserServiceLive = GrpcServer.handlers(UserService, {
   getUser: (request) =>
     Effect.succeed({
       user: {
@@ -105,7 +101,7 @@ const userImplementation: UserServiceImplementation = {
       action: "created",
       sequence: 1,
     }),
-};
+});
 
 describe("features demo e2e", () => {
   it("round-trips the supported feature matrix through the Effect client", async () => {
@@ -129,10 +125,8 @@ describe("features demo e2e", () => {
       withServer((baseUrl) =>
         Effect.promise(async () => {
           const client = createClient(
-            FeatureShowcaseService,
-            createGrpcTransport({
-              baseUrl: baseUrl.toString().replace(/\/$/, ""),
-            }),
+            FeatureShowcaseServicePb,
+            createGrpcTransport({ baseUrl }),
           );
 
           return client.describe({
@@ -291,18 +285,17 @@ describe("features demo e2e", () => {
             Exit.Exit<unknown, GrpcStatusError.GrpcStatusError>
           >();
         const received = yield* Deferred.make<void>();
-        const uploadNotes: FeatureShowcaseServiceImplementation["uploadNotes"] =
-          (requests) =>
-            requests.pipe(
-              Stream.tap(() => Deferred.succeed(received, undefined)),
-              Stream.runCollect,
-              // Keep the handler busy after the stream ends so the
-              // cancellation is observable even if connect-node delivers the
-              // abort a beat after the request stream closes.
-              Effect.andThen(Effect.sleep("500 millis")),
-              Effect.as({ count: 0, joined: "" }),
-              Effect.onExit((exit) => Deferred.succeed(observed, exit)),
-            );
+        const uploadNotes: Implementation["uploadNotes"] = (requests) =>
+          requests.pipe(
+            Stream.tap(() => Deferred.succeed(received, undefined)),
+            Stream.runCollect,
+            // Keep the handler busy after the stream ends so the
+            // cancellation is observable even if connect-node delivers the
+            // abort a beat after the request stream closes.
+            Effect.andThen(Effect.sleep("500 millis")),
+            Effect.as({ count: 0, joined: "" }),
+            Effect.onExit((exit) => Deferred.succeed(observed, exit)),
+          );
         const exit = yield* withServer(
           (baseUrl) =>
             Effect.gen(function* () {
@@ -347,7 +340,7 @@ describe("features demo e2e", () => {
     const echoes = await Effect.runPromise(
       Effect.gen(function* () {
         const finished = yield* Deferred.make<void>();
-        const chat: FeatureShowcaseServiceImplementation["chat"] = (requests) =>
+        const chat: Implementation["chat"] = (requests) =>
           requests.pipe(
             Stream.map((message) => ({
               text: `echo:${message.text}`,
@@ -385,10 +378,8 @@ describe("features demo e2e", () => {
       withServer((baseUrl) =>
         Effect.promise(async () => {
           const client = createClient(
-            FeatureShowcaseService,
-            createGrpcTransport({
-              baseUrl: baseUrl.toString().replace(/\/$/, ""),
-            }),
+            FeatureShowcaseServicePb,
+            createGrpcTransport({ baseUrl }),
           );
 
           const uploaded = await client.uploadNotes(
@@ -449,46 +440,24 @@ const expectRuntimeRequest = (request: FeatureRequest | undefined) => {
 };
 
 const withServer = <A, E, R>(
-  use: (baseUrl: URL) => Effect.Effect<A, E, R>,
-  overrides?: Partial<FeatureShowcaseServiceImplementation>,
+  use: (baseUrl: string) => Effect.Effect<A, E, R>,
+  overrides?: Partial<Implementation>,
 ): Effect.Effect<A, E, R> =>
   serve(
     {
       services: [
-        {
-          registry: FeatureShowcaseServiceGrpcRegistry,
-          handlers: FeatureShowcaseServiceHandlers({
-            ...implementation,
-            ...overrides,
-          }),
-        },
-        {
-          registry: UserServiceGrpcRegistry,
-          handlers: UserServiceHandlers(userImplementation),
-        },
+        GrpcServer.handlers(FeatureShowcaseService, {
+          ...implementation,
+          ...overrides,
+        }),
+        UserServiceLive,
       ],
     },
     use,
   );
 
-const clientLayer = (baseUrl: URL) =>
-  FeatureShowcaseServiceClientLayer.pipe(
-    Layer.provide(
-      GrpcClientProtocol.layer({
-        baseUrl: baseUrl.toString().replace(/\/$/, ""),
-        defaultTimeoutMs: 1_000,
-        registry: FeatureShowcaseServiceGrpcRegistry,
-      }),
-    ),
-  );
+const clientLayer = (baseUrl: string) =>
+  FeatureShowcaseServiceClient.layer.pipe(Layer.provide(protocol(baseUrl)));
 
-const userClientLayer = (baseUrl: URL) =>
-  UserServiceClientLayer.pipe(
-    Layer.provide(
-      GrpcClientProtocol.layer({
-        baseUrl: baseUrl.toString().replace(/\/$/, ""),
-        defaultTimeoutMs: 1_000,
-        registry: UserServiceGrpcRegistry,
-      }),
-    ),
-  );
+const userClientLayer = (baseUrl: string) =>
+  UserServiceClient.layer.pipe(Layer.provide(protocol(baseUrl)));

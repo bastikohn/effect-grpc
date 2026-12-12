@@ -175,6 +175,8 @@ plugins:
 
 package demo.v1;
 
+import "google/protobuf/timestamp.proto";
+
 service UserService {
   rpc GetUser(GetUserRequest) returns (GetUserResponse);
   rpc UploadUsers(stream User) returns (GetUserResponse);
@@ -188,45 +190,48 @@ message GetUserResponse {
   User user = 1;
 }
 
+// Recursive, with a field whose encoded side differs from its decoded one.
 message User {
   string id = 1;
   string name = 2;
+  User manager = 3;
+  repeated User reports = 4;
+  google.protobuf.Timestamp joined_at = 5;
 }
 `,
   );
   writeFileSync(
     join(consumerDir, "smoke.ts"),
     `import { Effect, Layer, Stream } from "effect";
-import { GrpcClientProtocol, GrpcMethodRegistry, GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { GrpcNodeClient, GrpcNodeServer, GrpcServer, GrpcStatusError } from "@effect-grpc/effect-grpc";
 import { plugin } from "@effect-grpc/protoc-gen-effect-grpc";
-import {
-  UserServiceClientLayer,
-  UserServiceGrpcRegistry,
-  UserServiceHandlers,
-  type UserServiceImplementation
-} from "./src/generated/demo/v1/user_service_effect_grpc.js";
+import { UserService, UserServiceClient } from "./src/generated/demo/v1/user_service_effect_grpc.js";
 
 const error = GrpcStatusError.notFound("missing");
-const registry: GrpcMethodRegistry.GrpcMethodRegistry = UserServiceGrpcRegistry;
-const implementation: UserServiceImplementation = {
+const UserServiceLive = GrpcServer.handlers(UserService, {
   getUser: (request) => Effect.succeed({
-    user: { id: request.id, name: "Demo User" }
+    user: {
+      id: request.id,
+      name: "Demo User",
+      reports: [{ id: "2", name: "Report", reports: [], joinedAt: new Date(0) }]
+    }
   }),
   uploadUsers: (requests) => Stream.runCollect(requests).pipe(
     Effect.map((users) => ({ user: users[0] }))
   )
-};
-const handlers = UserServiceHandlers(implementation);
-const clientLayer = UserServiceClientLayer.pipe(
+});
+const serverLayer = GrpcNodeServer.layer({
+  host: "127.0.0.1",
+  port: 50051,
+  services: [UserServiceLive]
+});
+const clientLayer = UserServiceClient.layer.pipe(
   Layer.provide(
-    GrpcClientProtocol.layer({
-      baseUrl: "http://127.0.0.1:50051",
-      registry
-    })
+    GrpcNodeClient.layerProtocol({ baseUrl: "http://127.0.0.1:50051" })
   )
 );
 
-console.log(error.code, Boolean(plugin), handlers, clientLayer);
+console.log(error.code, Boolean(plugin), serverLayer, clientLayer);
 `,
   );
   writeFileSync(
@@ -268,15 +273,16 @@ const assertImportFails = async (specifier) => {
   throw new Error(\`Expected import to fail: \${specifier}\`);
 };
 
-assert(runtime.GrpcClientProtocol, "missing GrpcClientProtocol root export");
-assert(runtime.GrpcServerProtocol, "missing GrpcServerProtocol root export");
+assert(runtime.GrpcClient, "missing GrpcClient root export");
+assert(runtime.GrpcServer, "missing GrpcServer root export");
+assert(runtime.GrpcService, "missing GrpcService root export");
 assert(runtime.GrpcStatusError, "missing GrpcStatusError root export");
 assert(codegen.plugin, "missing plugin root export");
 assert(runtimePackage.name === "@effect-grpc/effect-grpc", "runtime package.json import failed");
 assert(codegenPackage.name === "@effect-grpc/protoc-gen-effect-grpc", "codegen package.json import failed");
 assertWorkspaceFree(runtimePackage);
 assertWorkspaceFree(codegenPackage);
-await assertImportFails("@effect-grpc/effect-grpc/internal/invoker");
+await assertImportFails("@effect-grpc/effect-grpc/internal/codec");
 await assertImportFails("@effect-grpc/protoc-gen-effect-grpc/generate");
 await assertImportFails("@effect-grpc/protoc-gen-effect-grpc/internal/plugin");
 `,

@@ -14,13 +14,8 @@ import { FeatureSet_FieldPresence } from "@bufbuild/protobuf/wkt";
 import { createEcmaScriptPlugin } from "@bufbuild/protoplugin";
 
 import { generateFile } from "./generate.js";
-import { effectFileName, grpcWellKnownName } from "./naming.js";
-import {
-  isWellKnownType,
-  methodKindModel,
-  scalarKind,
-  supportedField,
-} from "./unsupported.js";
+import { effectFileName } from "./naming.js";
+import { isWellKnownType, scalarKind, supportedField } from "./unsupported.js";
 import type {
   EnumModel,
   FieldValueModel,
@@ -28,7 +23,6 @@ import type {
   GeneratorFile,
   MapKeyModel,
   MessageModel,
-  MethodModel,
   MethodTypeModel,
   OneofCaseModel,
   ServiceModel,
@@ -233,17 +227,15 @@ const isUnsignedScalar = (scalar: DescField["scalar"]) =>
   scalar === ScalarType.UINT32;
 
 // Well-known identity comes from the descriptor's `typeName`, never from the
-// generated name: `GrpcGoogleProtobufTimestamp` is a name any `.proto` may
-// declare, and only `google.protobuf.Timestamp` is the well-known.
+// generated name: `Timestamp` is a name any `.proto` may declare, and only
+// `google.protobuf.Timestamp` is the well-known.
 const methodTypeModel = (
   service: DescService,
   method: DescMethod,
   message: DescMessage,
 ): MethodTypeModel => {
-  const kind = wellKnownKind(message.typeName);
-  if (kind) {
-    return { name: grpcWellKnownName(kind), wellKnown: kind };
-  }
+  const wellKnown = wellKnownKind(message.typeName);
+  if (wellKnown) return { wellKnown };
   if (isWellKnownType(message)) {
     throw new Error(
       [
@@ -262,13 +254,9 @@ const methodTypeModel = (
 const serviceModel = (service: DescService): ServiceModel => ({
   name: service.name,
   typeName: service.typeName,
-  methods: service.methods.map(
-    (method): MethodModel => ({
-      name: method.name,
-      localName: method.localName,
-      kind: methodKindModel(method.methodKind),
-      inputType: methodTypeModel(service, method, method.input),
-      outputType: methodTypeModel(service, method, method.output),
-    }),
-  ),
+  methods: service.methods.map((method) => ({
+    localName: method.localName,
+    inputType: methodTypeModel(service, method, method.input),
+    outputType: methodTypeModel(service, method, method.output),
+  })),
 });

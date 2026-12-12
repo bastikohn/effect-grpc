@@ -5,7 +5,7 @@ import {
 } from "@connectrpc/connect";
 import { Context } from "effect";
 
-import type { CodegenSupport } from "@effect-grpc/effect-grpc";
+import type { GrpcServer } from "@effect-grpc/effect-grpc";
 
 /**
  * Request correlation through the native server interceptor chain.
@@ -32,7 +32,7 @@ export const attachRequestId: Interceptor = (next) => async (request) => {
 export interface CurrentRequestService {
   /** `undefined` when {@link attachRequestId} is not installed. */
   readonly requestId: string | undefined;
-  /** The registry tag of the method being served, e.g. `demo.v1.UserService/GetUser`. */
+  /** The full name of the method being served, e.g. `demo.v1.UserService/GetUser`. */
   readonly method: string;
 }
 
@@ -43,8 +43,8 @@ export class CurrentRequest extends Context.Service<
 
 /** Builds the {@link CurrentRequest} value for one call from its context. */
 export const currentRequest = (
-  context: CodegenSupport.GrpcServerContext,
+  context: GrpcServer.CallContext,
 ): CurrentRequestService => ({
   requestId: context.getContextValue(requestIdKey),
-  method: context.method.tag,
+  method: context.method.name,
 });

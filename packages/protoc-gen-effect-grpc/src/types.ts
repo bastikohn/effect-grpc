@@ -102,28 +102,21 @@ export interface ServiceModel {
 }
 
 export interface MethodModel {
-  readonly name: string;
   readonly localName: string;
-  readonly kind:
-    | "unary"
-    | "server-streaming"
-    | "client-streaming"
-    | "bidi-streaming";
   readonly inputType: MethodTypeModel;
   readonly outputType: MethodTypeModel;
 }
 
 /**
- * A method's input or output type. `name` is the identifier everything
- * generated for it derives from — `<name>Schema` and the exported type —
- * while `wellKnown` carries the identity the *descriptor* declared. The two
- * are independent on purpose: a message named `GrpcGoogleProtobufTimestamp`
- * is a plain user message, and reading its generated name back as a
- * well-known made the generator emit that well-known's schema for it.
+ * A method's input or output type: a well-known type, identified by the
+ * descriptor (never by its generated name — any `.proto` may declare a
+ * message named like one), or a message schema declared in this file or
+ * imported from another.
  */
-export interface MethodTypeModel {
-  readonly name: string;
-  readonly wellKnown?: WellKnownKind;
-  /** Proto file declaring the type, when it is not the current file. */
-  readonly importedFrom?: string;
-}
+export type MethodTypeModel =
+  | { readonly wellKnown: WellKnownKind }
+  | {
+      readonly name: string;
+      /** Proto file declaring the type, when it is not the current file. */
+      readonly importedFrom?: string;
+    };

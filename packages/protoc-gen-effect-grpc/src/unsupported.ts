@@ -6,27 +6,8 @@ import {
 } from "@bufbuild/protobuf";
 import { FeatureSet_FieldPresence } from "@bufbuild/protobuf/wkt";
 
-import type { MethodModel, ScalarKind } from "./types.js";
+import type { ScalarKind } from "./types.js";
 import { wellKnownKind } from "./wellKnown.js";
-
-export const methodKindModel = (
-  methodKind:
-    | "unary"
-    | "server_streaming"
-    | "client_streaming"
-    | "bidi_streaming",
-): MethodModel["kind"] => {
-  switch (methodKind) {
-    case "unary":
-      return "unary";
-    case "server_streaming":
-      return "server-streaming";
-    case "client_streaming":
-      return "client-streaming";
-    case "bidi_streaming":
-      return "bidi-streaming";
-  }
-};
 
 export const supportedField = (field: DescField): void => {
   if (field.fieldKind === "scalar") {

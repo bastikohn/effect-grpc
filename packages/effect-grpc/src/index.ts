@@ -1,13 +1,12 @@
-export * as CodegenSupport from "./CodegenSupport.js";
 export * as GrpcAuth from "./GrpcAuth.js";
-export * as GrpcClientProtocol from "./GrpcClientProtocol.js";
+export * as GrpcClient from "./GrpcClient.js";
 export * as GrpcHealth from "./GrpcHealth.js";
-export * as GrpcInvoker from "./GrpcInvoker.js";
 export * as GrpcMetadata from "./GrpcMetadata.js";
-export * as GrpcMethodRegistry from "./GrpcMethodRegistry.js";
+export * as GrpcNodeClient from "./GrpcNodeClient.js";
 export * as GrpcNodeServer from "./GrpcNodeServer.js";
 export * as GrpcReflection from "./GrpcReflection.js";
 export * as GrpcSchema from "./GrpcSchema.js";
-export * as GrpcServerProtocol from "./GrpcServerProtocol.js";
+export * as GrpcServer from "./GrpcServer.js";
+export * as GrpcService from "./GrpcService.js";
 export * as GrpcStatusCode from "./GrpcStatusCode.js";
 export * as GrpcStatusError from "./GrpcStatusError.js";

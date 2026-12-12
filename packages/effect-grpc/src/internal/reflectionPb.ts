@@ -23,8 +23,8 @@
 // codecs resolve against the `FileDescriptorProto` below, and this package
 // models the reflection messages with Effect `Schema` in `GrpcReflection.ts`.
 
-import type { DescService } from "@bufbuild/protobuf";
-import { fileDesc } from "@bufbuild/protobuf/codegenv2";
+import type { DescMessage } from "@bufbuild/protobuf";
+import { fileDesc, type GenService } from "@bufbuild/protobuf/codegenv2";
 
 /**
  * Describes the file grpc/reflection/v1/reflection.proto.
@@ -36,7 +36,13 @@ const file_grpc_reflection_v1_reflection = fileDesc(
 /**
  * Describes the service grpc.reflection.v1.ServerReflection.
  */
-export const ServerReflectionV1: DescService =
+export const ServerReflectionV1 =
   file_grpc_reflection_v1_reflection.services.find(
     (service) => service.typeName === "grpc.reflection.v1.ServerReflection",
-  )!;
+  ) as unknown as GenService<{
+    serverReflectionInfo: {
+      methodKind: "bidi_streaming";
+      input: DescMessage;
+      output: DescMessage;
+    };
+  }>;

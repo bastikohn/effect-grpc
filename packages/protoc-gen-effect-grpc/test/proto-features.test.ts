@@ -27,8 +27,14 @@ import {
   Schema,
 } from "../../effect-grpc/node_modules/effect/dist/index.js";
 
-interface SchemaEntry {
-  readonly payloadSchema: Schema.Codec<unknown, unknown>;
+interface GeneratedService {
+  readonly methods: Record<
+    string,
+    {
+      readonly desc: { readonly name: string };
+      readonly input: Schema.Codec<unknown, unknown>;
+    }
+  >;
 }
 
 /**
@@ -39,7 +45,7 @@ interface SchemaEntry {
  */
 const methodCodec = async (
   feature: GeneratedProtoFeature,
-  registryName: string,
+  serviceName: string,
   method: string,
   type: DescMessage | string,
 ) => {
@@ -48,18 +54,18 @@ const methodCodec = async (
     pathToFileURL(feature.effectFile.replace(/_effect_grpc\.ts$/, "_pb.ts"))
       .href
   );
-  const registry = generated[registryName] as Map<string, SchemaEntry>;
-  const entry = [...registry.entries()].find(([tag]) =>
-    tag.endsWith(`/${method}`),
-  )?.[1];
-  if (!entry) throw new Error(`missing registry entry: ${method}`);
+  const service = generated[serviceName] as GeneratedService;
+  const schema = Object.values(service.methods).find(
+    (entry) => entry.desc.name === method,
+  )?.input;
+  if (!schema) throw new Error(`missing method: ${method}`);
   const desc: DescMessage =
     typeof type === "string" ? pb[`${type}Schema`] : type;
 
   const encode = (value: unknown) =>
-    create(desc, Schema.encodeUnknownSync(entry.payloadSchema)(value) as never);
+    create(desc, Schema.encodeUnknownSync(schema)(value) as never);
   const decode = (message: unknown) =>
-    Schema.decodeUnknownSync(entry.payloadSchema)(message);
+    Schema.decodeUnknownSync(schema)(message);
   const roundTrip = (value: unknown) =>
     decode(fromBinary(desc, toBinary(desc, encode(value))));
   const message = (init: object = {}) => create(desc, init as never);
@@ -121,7 +127,7 @@ describe("proto feature fixtures", () => {
       );
 
     stage(generateProtoFeature("repeated_scalars"), [
-      'import { RepeatedScalarsSchema, type RepeatedScalars } from "./repeated_scalars_effect_grpc.js";',
+      'import { RepeatedScalars } from "./repeated_scalars_effect_grpc.js";',
       "const value: RepeatedScalars = {",
       '  tags: ["alpha"],',
       "  flags: [true],",
@@ -131,67 +137,57 @@ describe("proto feature fixtures", () => {
       "  ratios: [1.5],",
       "  weights: [2.5],",
       "};",
-      encodes("RepeatedScalarsSchema", "value"),
+      encodes("RepeatedScalars", "value"),
     ]);
     stage(generateProtoFeature("repeated_messages"), [
-      'import { UserListSchema, type UserList } from "./repeated_messages_effect_grpc.js";',
-      'const value: UserList = { users: [{ id: "1", addresses: [{ city: "Berlin" }] }] };',
-      encodes("UserListSchema", "value"),
+      'import { UserList } from "./repeated_messages_effect_grpc.js";',
+      'const value: UserList = { users: [{ id: "1", addresses: [{ city: "Berlin" }], reports: [] }] };',
+      "const manager: string | undefined = value.users[0]?.manager?.reports[0]?.manager?.id;",
+      "void manager;",
+      encodes("UserList", "value"),
     ]);
     stage(generateProtoFeature("enums"), [
-      'import { EnumUserSchema, type EnumUser, type UserState } from "./enums_effect_grpc.js";',
+      'import { EnumUser, type UserState } from "./enums_effect_grpc.js";',
       "const state: UserState = 1;",
       'const value: EnumUser = { id: "1", state, history: [state, 2] };',
-      encodes("EnumUserSchema", "value"),
+      encodes("EnumUser", "value"),
     ]);
     stage(generateProtoFeature("imported_messages", importedMessages), [
       'import type { ImportedUser } from "./imported_common_effect_grpc.js";',
-      'import { GetImportedUserResponseSchema, type GetImportedUserResponse } from "./imported_messages_effect_grpc.js";',
+      'import { GetImportedUserResponse } from "./imported_messages_effect_grpc.js";',
       'const user: ImportedUser = { id: "1", name: "Ada" };',
       "const value: GetImportedUserResponse = { user, state: 1 };",
-      encodes("GetImportedUserResponseSchema", "value"),
+      encodes("GetImportedUserResponse", "value"),
     ]);
     stage(generateProtoFeature("int64_bigint"), [
-      'import { Int64ScalarsSchema, type Int64Scalars } from "./int64_bigint_effect_grpc.js";',
+      'import { Int64Scalars } from "./int64_bigint_effect_grpc.js";',
       "const value: Int64Scalars = { id: 1n, count: 2n, delta: -3n, hash: 4n, value: -5n };",
-      encodes("Int64ScalarsSchema", "value"),
+      encodes("Int64Scalars", "value"),
     ]);
+    // As method types the well-knowns are `GrpcSchema` codecs referenced
+    // straight from the service definition; no alias is generated for them.
     stage(generateProtoFeature("well_known_types"), [
       'import { Duration } from "effect";',
-      "import {",
-      "  Grpc$GoogleProtobufAnySchema,",
-      "  Grpc$GoogleProtobufBoolValueSchema,",
-      "  Grpc$GoogleProtobufDurationSchema,",
-      "  Grpc$GoogleProtobufEmptySchema,",
-      "  Grpc$GoogleProtobufStructSchema,",
-      "  Grpc$GoogleProtobufTimestampSchema,",
-      "  WellKnownValuesSchema,",
-      "  type Grpc$GoogleProtobufAny,",
-      "  type Grpc$GoogleProtobufBoolValue,",
-      "  type Grpc$GoogleProtobufDuration,",
-      "  type Grpc$GoogleProtobufEmpty,",
-      "  type Grpc$GoogleProtobufStruct,",
-      "  type Grpc$GoogleProtobufTimestamp,",
-      "  type WellKnownValues,",
-      '} from "./well_known_types_effect_grpc.js";',
+      'import { WellKnownTypeFeature, WellKnownValues } from "./well_known_types_effect_grpc.js";',
+      "const { methods } = WellKnownTypeFeature;",
       "const value: WellKnownValues = { createdAt: new Date(0), timeout: Duration.seconds(1), enabled: true };",
-      "const timestamp: Grpc$GoogleProtobufTimestamp = new Date(0);",
-      "const duration: Grpc$GoogleProtobufDuration = Duration.seconds(1);",
-      "const boolValue: Grpc$GoogleProtobufBoolValue = true;",
-      "const struct: Grpc$GoogleProtobufStruct = { nested: [1, null] };",
-      'const any: Grpc$GoogleProtobufAny = { typeUrl: "type.googleapis.com/x.Y", value: new Uint8Array([1]) };',
-      "const empty: Grpc$GoogleProtobufEmpty = {};",
-      encodes("WellKnownValuesSchema", "value"),
-      encodes("Grpc$GoogleProtobufTimestampSchema", "timestamp"),
-      encodes("Grpc$GoogleProtobufDurationSchema", "duration"),
-      encodes("Grpc$GoogleProtobufBoolValueSchema", "boolValue"),
-      encodes("Grpc$GoogleProtobufStructSchema", "struct"),
-      encodes("Grpc$GoogleProtobufAnySchema", "any"),
-      encodes("Grpc$GoogleProtobufEmptySchema", "empty"),
+      "const timestamp: typeof methods.echoTimestamp.input.Type = new Date(0);",
+      "const duration: typeof methods.echoDuration.output.Type = Duration.seconds(1);",
+      "const boolValue: typeof methods.echoBoolValue.input.Type = true;",
+      "const struct: typeof methods.echoStruct.input.Type = { nested: [1, null] };",
+      'const any: typeof methods.echoAny.input.Type = { typeUrl: "type.googleapis.com/x.Y", value: new Uint8Array([1]) };',
+      "const empty: typeof methods.echoEmpty.input.Type = {};",
+      encodes("WellKnownValues", "value"),
+      encodes("methods.echoTimestamp.input", "timestamp"),
+      encodes("methods.echoDuration.output", "duration"),
+      encodes("methods.echoBoolValue.input", "boolValue"),
+      encodes("methods.echoStruct.input", "struct"),
+      encodes("methods.echoAny.input", "any"),
+      encodes("methods.echoEmpty.input", "empty"),
     ]);
     stage(generateProtoFeature("field_shapes"), [
       'import { Duration } from "effect";',
-      'import { FieldShapeValuesSchema, type FieldShapeValues } from "./field_shapes_effect_grpc.js";',
+      'import { FieldShapeValues } from "./field_shapes_effect_grpc.js";',
       "const value: FieldShapeValues = {",
       "  ratio: 1.5,",
       "  score: 2.5,",
@@ -217,33 +213,29 @@ describe("proto feature fixtures", () => {
       '  documents: [{ kind: "doc" }],',
       "  nothing: {},",
       "};",
-      encodes("FieldShapeValuesSchema", "value"),
+      encodes("FieldShapeValues", "value"),
     ]);
     stage(generateProtoFeature("maps"), [
-      'import { MapValuesSchema, type MapValues } from "./maps_effect_grpc.js";',
+      'import { MapValues } from "./maps_effect_grpc.js";',
       'const value: MapValues = { labels: { env: "test" }, counts: { seen: 1 }, users: { one: { id: "1" } } };',
-      encodes("MapValuesSchema", "value"),
+      encodes("MapValues", "value"),
     ]);
     stage(generateProtoFeature("oneofs"), [
-      'import { SearchRequestSchema, type SearchRequest } from "./oneofs_effect_grpc.js";',
+      'import { SearchRequest } from "./oneofs_effect_grpc.js";',
       'const value: SearchRequest = { query: { case: "user", value: { id: "1" } } };',
       "const unset: SearchRequest = { query: { case: undefined } };",
-      encodes("SearchRequestSchema", "value"),
-      encodes("SearchRequestSchema", "unset"),
+      encodes("SearchRequest", "value"),
+      encodes("SearchRequest", "unset"),
     ]);
     stage(generateProtoFeature("nested_messages"), [
-      "import {",
-      "  NestedOuterSchema,",
-      "  type NestedOuter,",
-      "  type NestedOuter_Inner,",
-      '} from "./nested_messages_effect_grpc.js";',
+      'import { NestedOuter, type NestedOuter_Inner } from "./nested_messages_effect_grpc.js";',
       'const inner: NestedOuter_Inner = { id: "1", status: 1 };',
       'const value: NestedOuter = { inner, items: [inner], byId: { one: inner }, choice: { case: "picked", value: inner } };',
-      encodes("NestedOuterSchema", "value"),
+      encodes("NestedOuter", "value"),
     ]);
     stage(generateProtoFeature("cross_package", crossPackage), [
       'import type { CommonUser } from "./cross_package_common_effect_grpc.js";',
-      'import { CrossPackageRequestSchema, type CrossPackageRequest } from "./cross_package_effect_grpc.js";',
+      'import { CrossPackageRequest } from "./cross_package_effect_grpc.js";',
       'const user: CommonUser = { id: "1", state: 1 };',
       "const value: CrossPackageRequest = {",
       "  user,",
@@ -253,42 +245,38 @@ describe("proto feature fixtures", () => {
       "  states: [1],",
       '  choice: { case: "picked", value: user },',
       "};",
-      encodes("CrossPackageRequestSchema", "value"),
+      encodes("CrossPackageRequest", "value"),
     ]);
     stage(generateProtoFeature("optional_scalars"), [
-      'import { OptionalScalarsSchema, type OptionalScalars } from "./optional_scalars_effect_grpc.js";',
+      'import { OptionalScalars } from "./optional_scalars_effect_grpc.js";',
       'const value: OptionalScalars = { name: "a", enabled: true, blob: new Uint8Array([1, 2]), score: 1, total: 2n, state: 1 };',
       "const empty: OptionalScalars = {};",
-      encodes("OptionalScalarsSchema", "value"),
-      encodes("OptionalScalarsSchema", "empty"),
+      encodes("OptionalScalars", "value"),
+      encodes("OptionalScalars", "empty"),
     ]);
     // Cross-package same-name collision: the importing file redeclares the
-    // generated name `Widget`, so the foreign schema and type arrive under
-    // protoplugin's `$1` aliases. Only a typecheck proves the aliased import
+    // generated name `Widget`, so the foreign schema arrives under
+    // protoplugin's `$1` alias. Only a typecheck proves the aliased import
     // block and the aliased body references agree.
     stage(generateProtoFeature("same_name", sameName), [
-      'import { WidgetSchema as CommonWidgetSchema, type Widget as CommonWidget } from "./same_name_common_effect_grpc.js";',
-      'import { WidgetSchema, type Widget } from "./same_name_effect_grpc.js";',
+      'import { Widget as CommonWidget } from "./same_name_common_effect_grpc.js";',
+      'import { Widget } from "./same_name_effect_grpc.js";',
       'const common: CommonWidget = { id: "common" };',
       'const value: Widget = { id: "1", parent: common };',
-      encodes("WidgetSchema", "value"),
-      encodes("CommonWidgetSchema", "common"),
+      encodes("Widget", "value"),
+      encodes("CommonWidget", "common"),
     ]);
-    // Every message in this fixture is a legal proto name shadowing something
-    // the generator introduces itself: as a method input/output it was read
-    // back as the well-known it is named after, which declared its schema and
-    // type a second time. Only a typecheck sees duplicate declarations.
+    // Messages named after well-knowns are plain messages: only the
+    // descriptor's `google.protobuf.Timestamp` is the well-known codec, and
+    // both live side by side in one file.
     stage(generateProtoFeature("bytes_collision"), [
       "import {",
-      "  BytesSchema,",
-      "  GrpcGoogleProtobufEmptySchema,",
-      "  GrpcGoogleProtobufTimestampSchema,",
-      "  type Bytes,",
+      "  BytesCollisionFeature,",
+      "  Bytes,",
+      "  GrpcGoogleProtobufEmpty,",
+      "  GrpcGoogleProtobufTimestamp,",
       "  type Choice,",
-      "  type Grpc$GoogleProtobufTimestamp,",
       "  type GrpcGoogleProtobufBoolValue,",
-      "  type GrpcGoogleProtobufEmpty,",
-      "  type GrpcGoogleProtobufTimestamp,",
       "  type Shadow,",
       '} from "./bytes_collision_effect_grpc.js";',
       "const value: Bytes = { data: new Uint8Array([1, 2]) };",
@@ -297,12 +285,11 @@ describe("proto feature fixtures", () => {
       "const shadowedTimestamp: GrpcGoogleProtobufTimestamp = { at: new Date(0) };",
       "const shadowedBoolValue: GrpcGoogleProtobufBoolValue = { enabled: true };",
       'const shadowedEmpty: GrpcGoogleProtobufEmpty = { label: "b" };',
-      // The well-known the messages above are named after, in the same file.
-      "const timestamp: Grpc$GoogleProtobufTimestamp = new Date(0);",
+      "const timestamp: typeof BytesCollisionFeature.methods.echoTimestamp.input.Type = new Date(0);",
       "void [choice, shadow, shadowedBoolValue, timestamp];",
-      encodes("BytesSchema", "value"),
-      encodes("GrpcGoogleProtobufTimestampSchema", "shadowedTimestamp"),
-      encodes("GrpcGoogleProtobufEmptySchema", "shadowedEmpty"),
+      encodes("Bytes", "value"),
+      encodes("GrpcGoogleProtobufTimestamp", "shadowedTimestamp"),
+      encodes("GrpcGoogleProtobufEmpty", "shadowedEmpty"),
     ]);
 
     runTypecheck();
@@ -311,7 +298,7 @@ describe("proto feature fixtures", () => {
   it("round-trips repeated scalar fields", async () => {
     const codec = await methodCodec(
       generateProtoFeature("repeated_scalars"),
-      "RepeatedScalarFeatureGrpcRegistry",
+      "RepeatedScalarFeature",
       "Echo",
       "RepeatedScalars",
     );
@@ -341,20 +328,30 @@ describe("proto feature fixtures", () => {
   it("round-trips repeated same-file message fields", async () => {
     const codec = await methodCodec(
       generateProtoFeature("repeated_messages"),
-      "RepeatedMessageFeatureGrpcRegistry",
+      "RepeatedMessageFeature",
       "Echo",
       "UserList",
     );
 
     expect(codec.decode(codec.message())).toEqual({ users: [] });
-    const value = { users: [{ id: "1", addresses: [{ city: "Berlin" }] }] };
+    const manager = { id: "0", addresses: [], reports: [] };
+    const value = {
+      users: [
+        {
+          id: "1",
+          addresses: [{ city: "Berlin" }],
+          manager: { ...manager, joinedAt: new Date(1000) },
+          reports: [{ id: "2", addresses: [], manager, reports: [] }],
+        },
+      ],
+    };
     expect(codec.roundTrip(value)).toEqual(value);
   });
 
   it("round-trips enum fields and accepts forward-compatible values", async () => {
     const codec = await methodCodec(
       generateProtoFeature("enums"),
-      "EnumFeatureGrpcRegistry",
+      "EnumFeature",
       "Echo",
       "EnumUser",
     );
@@ -371,7 +368,7 @@ describe("proto feature fixtures", () => {
   it("round-trips imported same-package message fields", async () => {
     const codec = await methodCodec(
       generateProtoFeature("imported_messages", importedMessages),
-      "ImportedMessageFeatureGrpcRegistry",
+      "ImportedMessageFeature",
       "Echo",
       "GetImportedUserResponse",
     );
@@ -383,7 +380,7 @@ describe("proto feature fixtures", () => {
   it("round-trips 64-bit scalar fields as bigint", async () => {
     const codec = await methodCodec(
       generateProtoFeature("int64_bigint"),
-      "Int64BigintFeatureGrpcRegistry",
+      "Int64BigintFeature",
       "Echo",
       "Int64Scalars",
     );
@@ -399,7 +396,7 @@ describe("proto feature fixtures", () => {
     const feature = generateProtoFeature("well_known_types");
     const codec = await methodCodec(
       feature,
-      "WellKnownTypeFeatureGrpcRegistry",
+      "WellKnownTypeFeature",
       "Echo",
       "WellKnownValues",
     );
@@ -432,7 +429,7 @@ describe("proto feature fixtures", () => {
 
     const timestamp = await methodCodec(
       feature,
-      "WellKnownTypeFeatureGrpcRegistry",
+      "WellKnownTypeFeature",
       "EchoTimestamp",
       TimestampSchema,
     );
@@ -440,7 +437,7 @@ describe("proto feature fixtures", () => {
 
     const duration = await methodCodec(
       feature,
-      "WellKnownTypeFeatureGrpcRegistry",
+      "WellKnownTypeFeature",
       "EchoDuration",
       DurationSchema,
     );
@@ -453,7 +450,7 @@ describe("proto feature fixtures", () => {
     // As a method type a wrapper stays its `{ value }` message.
     const boolValue = await methodCodec(
       feature,
-      "WellKnownTypeFeatureGrpcRegistry",
+      "WellKnownTypeFeature",
       "EchoBoolValue",
       BoolValueSchema,
     );
@@ -464,7 +461,7 @@ describe("proto feature fixtures", () => {
     // As a method type a Struct is the real message, decoded to JSON.
     const struct = await methodCodec(
       feature,
-      "WellKnownTypeFeatureGrpcRegistry",
+      "WellKnownTypeFeature",
       "EchoStruct",
       StructSchema,
     );
@@ -476,7 +473,7 @@ describe("proto feature fixtures", () => {
 
     const any = await methodCodec(
       feature,
-      "WellKnownTypeFeatureGrpcRegistry",
+      "WellKnownTypeFeature",
       "EchoAny",
       AnySchema,
     );
@@ -488,7 +485,7 @@ describe("proto feature fixtures", () => {
 
     const empty = await methodCodec(
       feature,
-      "WellKnownTypeFeatureGrpcRegistry",
+      "WellKnownTypeFeature",
       "EchoEmpty",
       EmptySchema,
     );
@@ -499,7 +496,7 @@ describe("proto feature fixtures", () => {
   it("round-trips comprehensive field shapes", async () => {
     const codec = await methodCodec(
       generateProtoFeature("field_shapes"),
-      "FieldShapeFeatureGrpcRegistry",
+      "FieldShapeFeature",
       "Echo",
       "FieldShapeValues",
     );
@@ -580,7 +577,7 @@ describe("proto feature fixtures", () => {
   it("round-trips string-key map fields", async () => {
     const codec = await methodCodec(
       generateProtoFeature("maps"),
-      "MapFeatureGrpcRegistry",
+      "MapFeature",
       "Echo",
       "MapValues",
     );
@@ -601,7 +598,7 @@ describe("proto feature fixtures", () => {
   it("round-trips oneof fields", async () => {
     const codec = await methodCodec(
       generateProtoFeature("oneofs"),
-      "OneofFeatureGrpcRegistry",
+      "OneofFeature",
       "Echo",
       "SearchRequest",
     );
@@ -625,7 +622,7 @@ describe("proto feature fixtures", () => {
   it("round-trips nested message and nested enum fields", async () => {
     const codec = await methodCodec(
       generateProtoFeature("nested_messages"),
-      "NestedMessageFeatureGrpcRegistry",
+      "NestedMessageFeature",
       "Echo",
       "NestedOuter",
     );
@@ -649,7 +646,7 @@ describe("proto feature fixtures", () => {
     const feature = generateProtoFeature("cross_package", crossPackage);
     const codec = await methodCodec(
       feature,
-      "CrossPackageFeatureGrpcRegistry",
+      "CrossPackageFeature",
       "Echo",
       "CrossPackageRequest",
     );
@@ -677,7 +674,7 @@ describe("proto feature fixtures", () => {
     );
     const getUser = await methodCodec(
       feature,
-      "CrossPackageFeatureGrpcRegistry",
+      "CrossPackageFeature",
       "GetUser",
       CommonUserSchema,
     );
@@ -690,12 +687,7 @@ describe("proto feature fixtures", () => {
   it("keeps messages named after a well-known on their own schemas", async () => {
     const feature = generateProtoFeature("bytes_collision");
     const codecFor = (method: string, message: string) =>
-      methodCodec(
-        feature,
-        "BytesCollisionFeatureGrpcRegistry",
-        method,
-        message,
-      );
+      methodCodec(feature, "BytesCollisionFeature", method, message);
 
     const boolValue = await codecFor(
       "EchoShadowedBoolValue",
@@ -723,7 +715,7 @@ describe("proto feature fixtures", () => {
     });
     const timestamp = await methodCodec(
       feature,
-      "BytesCollisionFeatureGrpcRegistry",
+      "BytesCollisionFeature",
       "EchoTimestamp",
       TimestampSchema,
     );
@@ -740,7 +732,7 @@ describe("proto feature fixtures", () => {
   it("round-trips optional scalar and enum fields", async () => {
     const codec = await methodCodec(
       generateProtoFeature("optional_scalars"),
-      "OptionalScalarFeatureGrpcRegistry",
+      "OptionalScalarFeature",
       "Echo",
       "OptionalScalars",
     );
@@ -771,7 +763,7 @@ describe("proto feature fixtures", () => {
   it("decodes field-less messages to a plain empty object", async () => {
     const codec = await methodCodec(
       generateProtoFeature("empty_messages"),
-      "EmptyMessageFeatureGrpcRegistry",
+      "EmptyMessageFeature",
       "GetStatus",
       "GetStatusRequest",
     );
@@ -782,7 +774,7 @@ describe("proto feature fixtures", () => {
 
     // Nor from a field-less message nested in a field.
     expect(
-      Schema.decodeUnknownSync(codec.generated.GetStatusResponseSchema)(
+      Schema.decodeUnknownSync(codec.generated.GetStatusResponse)(
         create(codec.pb.GetStatusResponseSchema, {
           status: "ok",
           request: {},

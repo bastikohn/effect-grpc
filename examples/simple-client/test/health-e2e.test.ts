@@ -1,27 +1,9 @@
 import { Effect, Layer, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
-import {
-  GrpcClientProtocol,
-  GrpcHealth,
-  GrpcMethodRegistry,
-  GrpcNodeServer,
-} from "@effect-grpc/effect-grpc";
-import {
-  UserServiceGrpcRegistry,
-  UserServiceHandlers,
-  type UserServiceImplementation,
-} from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
+import { GrpcHealth } from "@effect-grpc/effect-grpc";
 
-import { freePort } from "./support.ts";
-
-const implementation: UserServiceImplementation = {
-  getUser: (request) =>
-    Effect.succeed({
-      user: { id: request.id, name: `User ${request.id}` },
-    }),
-  watchUsers: () => Stream.empty,
-};
+import { protocol, withServer } from "./support.ts";
 
 describe("grpc.health.v1 e2e", () => {
   it("Check reports server and service statuses over the wire", async () => {
@@ -112,49 +94,18 @@ describe("grpc.health.v1 e2e", () => {
   });
 });
 
-const clientRegistry: GrpcMethodRegistry.GrpcMethodRegistry = new Map([
-  ...UserServiceGrpcRegistry,
-  ...GrpcHealth.HealthGrpcRegistry,
-]);
-
 const withHealthServer = <A, E>(
   use: (
     health: GrpcHealth.GrpcHealthService,
   ) => Effect.Effect<A, E, GrpcHealth.HealthClient>,
 ): Effect.Effect<A, E> =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const port = yield* freePort;
-      const health = yield* GrpcHealth.make;
-
-      yield* GrpcNodeServer.serveAll({
-        host: "127.0.0.1",
-        port,
-        services: [
-          {
-            registry: UserServiceGrpcRegistry,
-            handlers: UserServiceHandlers(implementation),
-          },
-          GrpcHealth.service,
-        ],
-      }).pipe(
-        Effect.provideService(GrpcHealth.GrpcHealth, health),
-        Effect.forkScoped,
-      );
-      yield* Effect.sleep("50 millis");
-
-      return yield* use(health).pipe(
+  Effect.gen(function* () {
+    const health = yield* GrpcHealth.GrpcHealth;
+    return yield* withServer({ services: [GrpcHealth.handlers] }, (baseUrl) =>
+      use(health).pipe(
         Effect.provide(
-          GrpcHealth.HealthClientLayer.pipe(
-            Layer.provide(
-              GrpcClientProtocol.layer({
-                baseUrl: `http://127.0.0.1:${port}`,
-                defaultTimeoutMs: 1_000,
-                registry: clientRegistry,
-              }),
-            ),
-          ),
+          GrpcHealth.HealthClient.layer.pipe(Layer.provide(protocol(baseUrl))),
         ),
-      );
-    }),
-  );
+      ),
+    );
+  }).pipe(Effect.provide(GrpcHealth.layer));

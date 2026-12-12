@@ -8,67 +8,30 @@ exports[`proto feature fixtures > snapshots generated output 1`] = `
 // @generated from file repeated_scalars.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { RepeatedScalarFeature } from "./repeated_scalars_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcService } from "@effect-grpc/effect-grpc";
+import { RepeatedScalarFeature as RepeatedScalarFeature$1 } from "./repeated_scalars_pb.js";
 
-export const RepeatedScalarsSchema = Schema.Struct({
-  tags: Schema.Array(Schema.String),
-  flags: Schema.Array(Schema.Boolean),
-  blobs: Schema.Array(Schema.Uint8Array),
-  scores: Schema.Array(Schema.Number),
-  counts: Schema.Array(Schema.Number),
-  ratios: Schema.Array(Schema.Number),
-  weights: Schema.Array(Schema.Number),
-});
-export type RepeatedScalars = Schema.Schema.Type<typeof RepeatedScalarsSchema>;
+export class RepeatedScalars extends Schema.Opaque<RepeatedScalars>()(
+  Schema.Struct({
+    tags: Schema.Array(Schema.String),
+    flags: Schema.Array(Schema.Boolean),
+    blobs: Schema.Array(Schema.Uint8Array),
+    scores: Schema.Array(Schema.Number),
+    counts: Schema.Array(Schema.Number),
+    ratios: Schema.Array(Schema.Number),
+    weights: Schema.Array(Schema.Number),
+  }),
+) {}
 
-export const RepeatedScalarFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.RepeatedScalarFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.RepeatedScalarFeature/Echo",
-      service: RepeatedScalarFeature,
-      localName: "echo",
-      payloadSchema: RepeatedScalarsSchema,
-      successSchema: RepeatedScalarsSchema,
-    },
-  ],
-]);
-
-export type RepeatedScalarFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface RepeatedScalarFeatureClientService {
-  readonly echo: (request: RepeatedScalars, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<RepeatedScalars, RepeatedScalarFeatureClientError>;
-}
-
-const makeRepeatedScalarFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.RepeatedScalarFeature/Echo", request, options)) as RepeatedScalarFeatureClientService["echo"],
-  } satisfies RepeatedScalarFeatureClientService;
+export const RepeatedScalarFeature = GrpcService.make(RepeatedScalarFeature$1, {
+  echo: { input: RepeatedScalars, output: RepeatedScalars },
 });
 
-export class RepeatedScalarFeatureClient extends Context.Service<RepeatedScalarFeatureClient, RepeatedScalarFeatureClientService>()("features.v1.RepeatedScalarFeature/RepeatedScalarFeatureClient", {
-  make: makeRepeatedScalarFeatureClient,
-}) {}
-
-export const RepeatedScalarFeatureClientLayer = Layer.effect(RepeatedScalarFeatureClient, RepeatedScalarFeatureClient.make);
-
-export interface RepeatedScalarFeatureImplementation<R = never> {
-  readonly echo: (request: RepeatedScalars, context: CodegenSupport.GrpcServerContext) => Effect.Effect<RepeatedScalars, GrpcStatusError.GrpcStatusError, R>;
+export class RepeatedScalarFeatureClient extends Context.Service<RepeatedScalarFeatureClient, GrpcClient.Client<typeof RepeatedScalarFeature>>()("features.v1.RepeatedScalarFeature/Client") {
+  static readonly layer = Layer.effect(RepeatedScalarFeatureClient, GrpcClient.make(RepeatedScalarFeature));
+  static readonly layerTest = GrpcClient.layerTest(RepeatedScalarFeatureClient, RepeatedScalarFeature);
 }
-
-export const RepeatedScalarFeatureHandlers = <R>(
-  implementation: RepeatedScalarFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.RepeatedScalarFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as RepeatedScalars, context),
-    },
-  });
 
 ",
   ],
@@ -83,72 +46,40 @@ exports[`proto feature fixtures > snapshots generated output 2`] = `
 // @generated from file repeated_messages.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { RepeatedMessageFeature } from "./repeated_messages_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcSchema, GrpcService } from "@effect-grpc/effect-grpc";
+import { RepeatedMessageFeature as RepeatedMessageFeature$1 } from "./repeated_messages_pb.js";
 
-export const UserListSchema = Schema.Struct({
-  users: Schema.Array(Schema.suspend((): typeof UserSchema => UserSchema)),
+export class UserList extends Schema.Opaque<UserList>()(
+  Schema.Struct({
+    users: Schema.Array(Schema.suspend((): typeof User => User)),
+  }),
+) {}
+
+export class User extends Schema.Opaque<User>()(
+  Schema.Struct({
+    id: Schema.String,
+    addresses: Schema.Array(Schema.suspend((): typeof Address => Address)),
+    manager: Schema.optional(Schema.suspend((): Schema.Codec<User, unknown> => User)),
+    reports: Schema.Array(Schema.suspend((): Schema.Codec<User, unknown> => User)),
+    joinedAt: Schema.optional(GrpcSchema.Timestamp),
+  }),
+) {}
+
+export class Address extends Schema.Opaque<Address>()(
+  Schema.Struct({
+    city: Schema.String,
+  }),
+) {}
+
+export const RepeatedMessageFeature = GrpcService.make(RepeatedMessageFeature$1, {
+  echo: { input: UserList, output: UserList },
 });
-export type UserList = Schema.Schema.Type<typeof UserListSchema>;
 
-export const UserSchema = Schema.Struct({
-  id: Schema.String,
-  addresses: Schema.Array(Schema.suspend((): typeof AddressSchema => AddressSchema)),
-});
-export type User = Schema.Schema.Type<typeof UserSchema>;
-
-export const AddressSchema = Schema.Struct({
-  city: Schema.String,
-});
-export type Address = Schema.Schema.Type<typeof AddressSchema>;
-
-export const RepeatedMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.RepeatedMessageFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.RepeatedMessageFeature/Echo",
-      service: RepeatedMessageFeature,
-      localName: "echo",
-      payloadSchema: UserListSchema,
-      successSchema: UserListSchema,
-    },
-  ],
-]);
-
-export type RepeatedMessageFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface RepeatedMessageFeatureClientService {
-  readonly echo: (request: UserList, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<UserList, RepeatedMessageFeatureClientError>;
+export class RepeatedMessageFeatureClient extends Context.Service<RepeatedMessageFeatureClient, GrpcClient.Client<typeof RepeatedMessageFeature>>()("features.v1.RepeatedMessageFeature/Client") {
+  static readonly layer = Layer.effect(RepeatedMessageFeatureClient, GrpcClient.make(RepeatedMessageFeature));
+  static readonly layerTest = GrpcClient.layerTest(RepeatedMessageFeatureClient, RepeatedMessageFeature);
 }
-
-const makeRepeatedMessageFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.RepeatedMessageFeature/Echo", request, options)) as RepeatedMessageFeatureClientService["echo"],
-  } satisfies RepeatedMessageFeatureClientService;
-});
-
-export class RepeatedMessageFeatureClient extends Context.Service<RepeatedMessageFeatureClient, RepeatedMessageFeatureClientService>()("features.v1.RepeatedMessageFeature/RepeatedMessageFeatureClient", {
-  make: makeRepeatedMessageFeatureClient,
-}) {}
-
-export const RepeatedMessageFeatureClientLayer = Layer.effect(RepeatedMessageFeatureClient, RepeatedMessageFeatureClient.make);
-
-export interface RepeatedMessageFeatureImplementation<R = never> {
-  readonly echo: (request: UserList, context: CodegenSupport.GrpcServerContext) => Effect.Effect<UserList, GrpcStatusError.GrpcStatusError, R>;
-}
-
-export const RepeatedMessageFeatureHandlers = <R>(
-  implementation: RepeatedMessageFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.RepeatedMessageFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as UserList, context),
-    },
-  });
 
 ",
   ],
@@ -163,66 +94,29 @@ exports[`proto feature fixtures > snapshots generated output 3`] = `
 // @generated from file enums.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { EnumFeature } from "./enums_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcService } from "@effect-grpc/effect-grpc";
+import { EnumFeature as EnumFeature$1 } from "./enums_pb.js";
 
-export const UserStateSchema = Schema.Number;
-export type UserState = number;
+export const UserState = Schema.Number;
+export type UserState = typeof UserState.Type;
 
-export const EnumUserSchema = Schema.Struct({
-  id: Schema.String,
-  state: UserStateSchema,
-  history: Schema.Array(UserStateSchema),
-});
-export type EnumUser = Schema.Schema.Type<typeof EnumUserSchema>;
+export class EnumUser extends Schema.Opaque<EnumUser>()(
+  Schema.Struct({
+    id: Schema.String,
+    state: UserState,
+    history: Schema.Array(UserState),
+  }),
+) {}
 
-export const EnumFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.EnumFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.EnumFeature/Echo",
-      service: EnumFeature,
-      localName: "echo",
-      payloadSchema: EnumUserSchema,
-      successSchema: EnumUserSchema,
-    },
-  ],
-]);
-
-export type EnumFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface EnumFeatureClientService {
-  readonly echo: (request: EnumUser, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<EnumUser, EnumFeatureClientError>;
-}
-
-const makeEnumFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.EnumFeature/Echo", request, options)) as EnumFeatureClientService["echo"],
-  } satisfies EnumFeatureClientService;
+export const EnumFeature = GrpcService.make(EnumFeature$1, {
+  echo: { input: EnumUser, output: EnumUser },
 });
 
-export class EnumFeatureClient extends Context.Service<EnumFeatureClient, EnumFeatureClientService>()("features.v1.EnumFeature/EnumFeatureClient", {
-  make: makeEnumFeatureClient,
-}) {}
-
-export const EnumFeatureClientLayer = Layer.effect(EnumFeatureClient, EnumFeatureClient.make);
-
-export interface EnumFeatureImplementation<R = never> {
-  readonly echo: (request: EnumUser, context: CodegenSupport.GrpcServerContext) => Effect.Effect<EnumUser, GrpcStatusError.GrpcStatusError, R>;
+export class EnumFeatureClient extends Context.Service<EnumFeatureClient, GrpcClient.Client<typeof EnumFeature>>()("features.v1.EnumFeature/Client") {
+  static readonly layer = Layer.effect(EnumFeatureClient, GrpcClient.make(EnumFeature));
+  static readonly layerTest = GrpcClient.layerTest(EnumFeatureClient, EnumFeature);
 }
-
-export const EnumFeatureHandlers = <R>(
-  implementation: EnumFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.EnumFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as EnumUser, context),
-    },
-  });
 
 ",
   ],
@@ -239,14 +133,15 @@ exports[`proto feature fixtures > snapshots generated output 4`] = `
 
 import { Schema } from "effect";
 
-export const ImportedStateSchema = Schema.Number;
-export type ImportedState = number;
+export const ImportedState = Schema.Number;
+export type ImportedState = typeof ImportedState.Type;
 
-export const ImportedUserSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-});
-export type ImportedUser = Schema.Schema.Type<typeof ImportedUserSchema>;
+export class ImportedUser extends Schema.Opaque<ImportedUser>()(
+  Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+  }),
+) {}
 
 ",
   ],
@@ -256,63 +151,26 @@ export type ImportedUser = Schema.Schema.Type<typeof ImportedUserSchema>;
 // @generated from file imported_messages.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import { ImportedStateSchema, ImportedUserSchema } from "./imported_common_effect_grpc.js";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { ImportedMessageFeature } from "./imported_messages_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { ImportedState, ImportedUser } from "./imported_common_effect_grpc.js";
+import { GrpcClient, GrpcService } from "@effect-grpc/effect-grpc";
+import { ImportedMessageFeature as ImportedMessageFeature$1 } from "./imported_messages_pb.js";
 
-export const GetImportedUserResponseSchema = Schema.Struct({
-  user: Schema.optional(ImportedUserSchema),
-  state: ImportedStateSchema,
-});
-export type GetImportedUserResponse = Schema.Schema.Type<typeof GetImportedUserResponseSchema>;
+export class GetImportedUserResponse extends Schema.Opaque<GetImportedUserResponse>()(
+  Schema.Struct({
+    user: Schema.optional(ImportedUser),
+    state: ImportedState,
+  }),
+) {}
 
-export const ImportedMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.ImportedMessageFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.ImportedMessageFeature/Echo",
-      service: ImportedMessageFeature,
-      localName: "echo",
-      payloadSchema: GetImportedUserResponseSchema,
-      successSchema: GetImportedUserResponseSchema,
-    },
-  ],
-]);
-
-export type ImportedMessageFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface ImportedMessageFeatureClientService {
-  readonly echo: (request: GetImportedUserResponse, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<GetImportedUserResponse, ImportedMessageFeatureClientError>;
-}
-
-const makeImportedMessageFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.ImportedMessageFeature/Echo", request, options)) as ImportedMessageFeatureClientService["echo"],
-  } satisfies ImportedMessageFeatureClientService;
+export const ImportedMessageFeature = GrpcService.make(ImportedMessageFeature$1, {
+  echo: { input: GetImportedUserResponse, output: GetImportedUserResponse },
 });
 
-export class ImportedMessageFeatureClient extends Context.Service<ImportedMessageFeatureClient, ImportedMessageFeatureClientService>()("features.v1.ImportedMessageFeature/ImportedMessageFeatureClient", {
-  make: makeImportedMessageFeatureClient,
-}) {}
-
-export const ImportedMessageFeatureClientLayer = Layer.effect(ImportedMessageFeatureClient, ImportedMessageFeatureClient.make);
-
-export interface ImportedMessageFeatureImplementation<R = never> {
-  readonly echo: (request: GetImportedUserResponse, context: CodegenSupport.GrpcServerContext) => Effect.Effect<GetImportedUserResponse, GrpcStatusError.GrpcStatusError, R>;
+export class ImportedMessageFeatureClient extends Context.Service<ImportedMessageFeatureClient, GrpcClient.Client<typeof ImportedMessageFeature>>()("features.v1.ImportedMessageFeature/Client") {
+  static readonly layer = Layer.effect(ImportedMessageFeatureClient, GrpcClient.make(ImportedMessageFeature));
+  static readonly layerTest = GrpcClient.layerTest(ImportedMessageFeatureClient, ImportedMessageFeature);
 }
-
-export const ImportedMessageFeatureHandlers = <R>(
-  implementation: ImportedMessageFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.ImportedMessageFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as GetImportedUserResponse, context),
-    },
-  });
 
 ",
   ],
@@ -327,65 +185,28 @@ exports[`proto feature fixtures > snapshots generated output 5`] = `
 // @generated from file int64_bigint.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { Int64BigintFeature } from "./int64_bigint_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcService } from "@effect-grpc/effect-grpc";
+import { Int64BigintFeature as Int64BigintFeature$1 } from "./int64_bigint_pb.js";
 
-export const Int64ScalarsSchema = Schema.Struct({
-  id: Schema.BigInt,
-  count: Schema.BigInt.check(Schema.isGreaterThanOrEqualToBigInt(0n)),
-  delta: Schema.BigInt,
-  hash: Schema.BigInt.check(Schema.isGreaterThanOrEqualToBigInt(0n)),
-  value: Schema.BigInt,
-});
-export type Int64Scalars = Schema.Schema.Type<typeof Int64ScalarsSchema>;
+export class Int64Scalars extends Schema.Opaque<Int64Scalars>()(
+  Schema.Struct({
+    id: Schema.BigInt,
+    count: Schema.BigInt.check(Schema.isGreaterThanOrEqualToBigInt(0n)),
+    delta: Schema.BigInt,
+    hash: Schema.BigInt.check(Schema.isGreaterThanOrEqualToBigInt(0n)),
+    value: Schema.BigInt,
+  }),
+) {}
 
-export const Int64BigintFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.Int64BigintFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.Int64BigintFeature/Echo",
-      service: Int64BigintFeature,
-      localName: "echo",
-      payloadSchema: Int64ScalarsSchema,
-      successSchema: Int64ScalarsSchema,
-    },
-  ],
-]);
-
-export type Int64BigintFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface Int64BigintFeatureClientService {
-  readonly echo: (request: Int64Scalars, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Int64Scalars, Int64BigintFeatureClientError>;
-}
-
-const makeInt64BigintFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.Int64BigintFeature/Echo", request, options)) as Int64BigintFeatureClientService["echo"],
-  } satisfies Int64BigintFeatureClientService;
+export const Int64BigintFeature = GrpcService.make(Int64BigintFeature$1, {
+  echo: { input: Int64Scalars, output: Int64Scalars },
 });
 
-export class Int64BigintFeatureClient extends Context.Service<Int64BigintFeatureClient, Int64BigintFeatureClientService>()("features.v1.Int64BigintFeature/Int64BigintFeatureClient", {
-  make: makeInt64BigintFeatureClient,
-}) {}
-
-export const Int64BigintFeatureClientLayer = Layer.effect(Int64BigintFeatureClient, Int64BigintFeatureClient.make);
-
-export interface Int64BigintFeatureImplementation<R = never> {
-  readonly echo: (request: Int64Scalars, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Int64Scalars, GrpcStatusError.GrpcStatusError, R>;
+export class Int64BigintFeatureClient extends Context.Service<Int64BigintFeatureClient, GrpcClient.Client<typeof Int64BigintFeature>>()("features.v1.Int64BigintFeature/Client") {
+  static readonly layer = Layer.effect(Int64BigintFeatureClient, GrpcClient.make(Int64BigintFeature));
+  static readonly layerTest = GrpcClient.layerTest(Int64BigintFeatureClient, Int64BigintFeature);
 }
-
-export const Int64BigintFeatureHandlers = <R>(
-  implementation: Int64BigintFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.Int64BigintFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as Int64Scalars, context),
-    },
-  });
 
 ",
   ],
@@ -400,189 +221,32 @@ exports[`proto feature fixtures > snapshots generated output 6`] = `
 // @generated from file well_known_types.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcSchema, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { Context, Effect, Layer, Schema } from "effect";
-import { WellKnownTypeFeature } from "./well_known_types_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcSchema, GrpcService } from "@effect-grpc/effect-grpc";
+import { WellKnownTypeFeature as WellKnownTypeFeature$1 } from "./well_known_types_pb.js";
 
-export const Grpc$GoogleProtobufEmptySchema = GrpcSchema.Empty;
-export type Grpc$GoogleProtobufEmpty = Schema.Schema.Type<typeof Grpc$GoogleProtobufEmptySchema>;
+export class WellKnownValues extends Schema.Opaque<WellKnownValues>()(
+  Schema.Struct({
+    createdAt: Schema.optional(GrpcSchema.Timestamp),
+    timeout: Schema.optional(GrpcSchema.Duration),
+    enabled: Schema.optional(Schema.Boolean),
+  }),
+) {}
 
-export const Grpc$GoogleProtobufTimestampSchema = GrpcSchema.Timestamp;
-export type Grpc$GoogleProtobufTimestamp = Schema.Schema.Type<typeof Grpc$GoogleProtobufTimestampSchema>;
-
-export const Grpc$GoogleProtobufDurationSchema = GrpcSchema.Duration;
-export type Grpc$GoogleProtobufDuration = Schema.Schema.Type<typeof Grpc$GoogleProtobufDurationSchema>;
-
-export const Grpc$GoogleProtobufBoolValueSchema = GrpcSchema.BoolValue;
-export type Grpc$GoogleProtobufBoolValue = Schema.Schema.Type<typeof Grpc$GoogleProtobufBoolValueSchema>;
-
-export const Grpc$GoogleProtobufAnySchema = GrpcSchema.Any;
-export type Grpc$GoogleProtobufAny = Schema.Schema.Type<typeof Grpc$GoogleProtobufAnySchema>;
-
-export const Grpc$GoogleProtobufStructSchema = GrpcSchema.Struct;
-export type Grpc$GoogleProtobufStruct = Schema.Schema.Type<typeof Grpc$GoogleProtobufStructSchema>;
-
-export const WellKnownValuesSchema = Schema.Struct({
-  createdAt: Schema.optional(GrpcSchema.Timestamp),
-  timeout: Schema.optional(GrpcSchema.Duration),
-  enabled: Schema.optional(Schema.Boolean),
-});
-export type WellKnownValues = Schema.Schema.Type<typeof WellKnownValuesSchema>;
-
-export const WellKnownTypeFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.WellKnownTypeFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.WellKnownTypeFeature/Echo",
-      service: WellKnownTypeFeature,
-      localName: "echo",
-      payloadSchema: WellKnownValuesSchema,
-      successSchema: WellKnownValuesSchema,
-    },
-  ],
-  [
-    "features.v1.WellKnownTypeFeature/EchoTimestamp",
-    {
-      kind: "unary",
-      tag: "features.v1.WellKnownTypeFeature/EchoTimestamp",
-      service: WellKnownTypeFeature,
-      localName: "echoTimestamp",
-      payloadSchema: Grpc$GoogleProtobufTimestampSchema,
-      successSchema: Grpc$GoogleProtobufTimestampSchema,
-    },
-  ],
-  [
-    "features.v1.WellKnownTypeFeature/EchoDuration",
-    {
-      kind: "unary",
-      tag: "features.v1.WellKnownTypeFeature/EchoDuration",
-      service: WellKnownTypeFeature,
-      localName: "echoDuration",
-      payloadSchema: Grpc$GoogleProtobufDurationSchema,
-      successSchema: Grpc$GoogleProtobufDurationSchema,
-    },
-  ],
-  [
-    "features.v1.WellKnownTypeFeature/EchoBoolValue",
-    {
-      kind: "unary",
-      tag: "features.v1.WellKnownTypeFeature/EchoBoolValue",
-      service: WellKnownTypeFeature,
-      localName: "echoBoolValue",
-      payloadSchema: Grpc$GoogleProtobufBoolValueSchema,
-      successSchema: Grpc$GoogleProtobufBoolValueSchema,
-    },
-  ],
-  [
-    "features.v1.WellKnownTypeFeature/EchoStruct",
-    {
-      kind: "unary",
-      tag: "features.v1.WellKnownTypeFeature/EchoStruct",
-      service: WellKnownTypeFeature,
-      localName: "echoStruct",
-      payloadSchema: Grpc$GoogleProtobufStructSchema,
-      successSchema: Grpc$GoogleProtobufStructSchema,
-    },
-  ],
-  [
-    "features.v1.WellKnownTypeFeature/EchoAny",
-    {
-      kind: "unary",
-      tag: "features.v1.WellKnownTypeFeature/EchoAny",
-      service: WellKnownTypeFeature,
-      localName: "echoAny",
-      payloadSchema: Grpc$GoogleProtobufAnySchema,
-      successSchema: Grpc$GoogleProtobufAnySchema,
-    },
-  ],
-  [
-    "features.v1.WellKnownTypeFeature/EchoEmpty",
-    {
-      kind: "unary",
-      tag: "features.v1.WellKnownTypeFeature/EchoEmpty",
-      service: WellKnownTypeFeature,
-      localName: "echoEmpty",
-      payloadSchema: Grpc$GoogleProtobufEmptySchema,
-      successSchema: Grpc$GoogleProtobufEmptySchema,
-    },
-  ],
-]);
-
-export type WellKnownTypeFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface WellKnownTypeFeatureClientService {
-  readonly echo: (request: WellKnownValues, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<WellKnownValues, WellKnownTypeFeatureClientError>;
-  readonly echoTimestamp: (request: Grpc$GoogleProtobufTimestamp, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufTimestamp, WellKnownTypeFeatureClientError>;
-  readonly echoDuration: (request: Grpc$GoogleProtobufDuration, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufDuration, WellKnownTypeFeatureClientError>;
-  readonly echoBoolValue: (request: Grpc$GoogleProtobufBoolValue, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufBoolValue, WellKnownTypeFeatureClientError>;
-  readonly echoStruct: (request: Grpc$GoogleProtobufStruct, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufStruct, WellKnownTypeFeatureClientError>;
-  readonly echoAny: (request: Grpc$GoogleProtobufAny, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufAny, WellKnownTypeFeatureClientError>;
-  readonly echoEmpty: (request: Grpc$GoogleProtobufEmpty, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufEmpty, WellKnownTypeFeatureClientError>;
-}
-
-const makeWellKnownTypeFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/Echo", request, options)) as WellKnownTypeFeatureClientService["echo"],
-    echoTimestamp: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoTimestamp", request, options)) as WellKnownTypeFeatureClientService["echoTimestamp"],
-    echoDuration: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoDuration", request, options)) as WellKnownTypeFeatureClientService["echoDuration"],
-    echoBoolValue: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoBoolValue", request, options)) as WellKnownTypeFeatureClientService["echoBoolValue"],
-    echoStruct: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoStruct", request, options)) as WellKnownTypeFeatureClientService["echoStruct"],
-    echoAny: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoAny", request, options)) as WellKnownTypeFeatureClientService["echoAny"],
-    echoEmpty: ((request, options) => invoker.unary("features.v1.WellKnownTypeFeature/EchoEmpty", request, options)) as WellKnownTypeFeatureClientService["echoEmpty"],
-  } satisfies WellKnownTypeFeatureClientService;
+export const WellKnownTypeFeature = GrpcService.make(WellKnownTypeFeature$1, {
+  echo: { input: WellKnownValues, output: WellKnownValues },
+  echoTimestamp: { input: GrpcSchema.Timestamp, output: GrpcSchema.Timestamp },
+  echoDuration: { input: GrpcSchema.Duration, output: GrpcSchema.Duration },
+  echoBoolValue: { input: GrpcSchema.BoolValue, output: GrpcSchema.BoolValue },
+  echoStruct: { input: GrpcSchema.Struct, output: GrpcSchema.Struct },
+  echoAny: { input: GrpcSchema.Any, output: GrpcSchema.Any },
+  echoEmpty: { input: GrpcSchema.Empty, output: GrpcSchema.Empty },
 });
 
-export class WellKnownTypeFeatureClient extends Context.Service<WellKnownTypeFeatureClient, WellKnownTypeFeatureClientService>()("features.v1.WellKnownTypeFeature/WellKnownTypeFeatureClient", {
-  make: makeWellKnownTypeFeatureClient,
-}) {}
-
-export const WellKnownTypeFeatureClientLayer = Layer.effect(WellKnownTypeFeatureClient, WellKnownTypeFeatureClient.make);
-
-export interface WellKnownTypeFeatureImplementation<R = never> {
-  readonly echo: (request: WellKnownValues, context: CodegenSupport.GrpcServerContext) => Effect.Effect<WellKnownValues, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoTimestamp: (request: Grpc$GoogleProtobufTimestamp, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufTimestamp, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoDuration: (request: Grpc$GoogleProtobufDuration, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufDuration, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoBoolValue: (request: Grpc$GoogleProtobufBoolValue, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufBoolValue, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoStruct: (request: Grpc$GoogleProtobufStruct, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufStruct, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoAny: (request: Grpc$GoogleProtobufAny, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufAny, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoEmpty: (request: Grpc$GoogleProtobufEmpty, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufEmpty, GrpcStatusError.GrpcStatusError, R>;
+export class WellKnownTypeFeatureClient extends Context.Service<WellKnownTypeFeatureClient, GrpcClient.Client<typeof WellKnownTypeFeature>>()("features.v1.WellKnownTypeFeature/Client") {
+  static readonly layer = Layer.effect(WellKnownTypeFeatureClient, GrpcClient.make(WellKnownTypeFeature));
+  static readonly layerTest = GrpcClient.layerTest(WellKnownTypeFeatureClient, WellKnownTypeFeature);
 }
-
-export const WellKnownTypeFeatureHandlers = <R>(
-  implementation: WellKnownTypeFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.WellKnownTypeFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as WellKnownValues, context),
-    },
-    "features.v1.WellKnownTypeFeature/EchoTimestamp": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoTimestamp(request as Grpc$GoogleProtobufTimestamp, context),
-    },
-    "features.v1.WellKnownTypeFeature/EchoDuration": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoDuration(request as Grpc$GoogleProtobufDuration, context),
-    },
-    "features.v1.WellKnownTypeFeature/EchoBoolValue": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoBoolValue(request as Grpc$GoogleProtobufBoolValue, context),
-    },
-    "features.v1.WellKnownTypeFeature/EchoStruct": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoStruct(request as Grpc$GoogleProtobufStruct, context),
-    },
-    "features.v1.WellKnownTypeFeature/EchoAny": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoAny(request as Grpc$GoogleProtobufAny, context),
-    },
-    "features.v1.WellKnownTypeFeature/EchoEmpty": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoEmpty(request as Grpc$GoogleProtobufEmpty, context),
-    },
-  });
 
 ",
   ],
@@ -597,91 +261,55 @@ exports[`proto feature fixtures > snapshots generated output 7`] = `
 // @generated from file field_shapes.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcSchema, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { FieldShapeFeature } from "./field_shapes_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcSchema, GrpcService } from "@effect-grpc/effect-grpc";
+import { FieldShapeFeature as FieldShapeFeature$1 } from "./field_shapes_pb.js";
 
-export const FieldShapeValues_StateSchema = Schema.Number;
-export type FieldShapeValues_State = number;
+export const FieldShapeValues_State = Schema.Number;
+export type FieldShapeValues_State = typeof FieldShapeValues_State.Type;
 
-export const FieldShapeValuesSchema = Schema.Struct({
-  ratio: Schema.optional(Schema.Number),
-  score: Schema.optional(Schema.Number),
-  count: Schema.optional(Schema.Number),
-  total: Schema.optional(Schema.BigInt),
-  size: Schema.optional(Schema.Number),
-  serial: Schema.optional(Schema.BigInt.check(Schema.isGreaterThanOrEqualToBigInt(0n))),
-  label: Schema.optional(Schema.String),
-  blob: Schema.optional(Schema.Uint8Array),
-  payload: Schema.optional(GrpcSchema.Any),
-  metadata: Schema.optional(GrpcSchema.JsonObject),
-  dynamicValue: Schema.optional(GrpcSchema.Value),
-  listValue: Schema.optional(GrpcSchema.ListValue),
-  updateMask: Schema.optional(GrpcSchema.FieldMask),
-  choice: Schema.Union([Schema.Struct({ case: Schema.Literal("timeout"), value: GrpcSchema.Duration }), Schema.Struct({ case: Schema.Literal("createdAt"), value: GrpcSchema.Timestamp }), Schema.Struct({ case: Schema.Literal("note"), value: GrpcSchema.StringValue }), Schema.Struct({ case: Schema.Literal("state"), value: FieldShapeValues_StateSchema }), Schema.Struct({ case: Schema.Literal("details"), value: GrpcSchema.JsonObject }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
-  labelsByNumber: Schema.Record(Schema.Number, Schema.String),
-  statesByNumber: Schema.Record(Schema.Number, FieldShapeValues_StateSchema),
-  statesByName: Schema.Record(Schema.String, FieldShapeValues_StateSchema),
-  childrenByNumber: Schema.Record(Schema.Number, Schema.suspend((): typeof FieldShapeChildSchema => FieldShapeChildSchema)),
-  timestamps: Schema.Array(GrpcSchema.Timestamp),
-  totals: Schema.Array(GrpcSchema.Int64Value),
-  flagsByName: Schema.Record(Schema.String, GrpcSchema.BoolValue),
-  documents: Schema.Array(GrpcSchema.JsonObject),
-  nothing: Schema.optional(GrpcSchema.Empty),
+export class FieldShapeValues extends Schema.Opaque<FieldShapeValues>()(
+  Schema.Struct({
+    ratio: Schema.optional(Schema.Number),
+    score: Schema.optional(Schema.Number),
+    count: Schema.optional(Schema.Number),
+    total: Schema.optional(Schema.BigInt),
+    size: Schema.optional(Schema.Number),
+    serial: Schema.optional(Schema.BigInt.check(Schema.isGreaterThanOrEqualToBigInt(0n))),
+    label: Schema.optional(Schema.String),
+    blob: Schema.optional(Schema.Uint8Array),
+    payload: Schema.optional(GrpcSchema.Any),
+    metadata: Schema.optional(GrpcSchema.JsonObject),
+    dynamicValue: Schema.optional(GrpcSchema.Value),
+    listValue: Schema.optional(GrpcSchema.ListValue),
+    updateMask: Schema.optional(GrpcSchema.FieldMask),
+    choice: Schema.Union([Schema.Struct({ case: Schema.Literal("timeout"), value: GrpcSchema.Duration }), Schema.Struct({ case: Schema.Literal("createdAt"), value: GrpcSchema.Timestamp }), Schema.Struct({ case: Schema.Literal("note"), value: GrpcSchema.StringValue }), Schema.Struct({ case: Schema.Literal("state"), value: FieldShapeValues_State }), Schema.Struct({ case: Schema.Literal("details"), value: GrpcSchema.JsonObject }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
+    labelsByNumber: Schema.Record(Schema.Number, Schema.String),
+    statesByNumber: Schema.Record(Schema.Number, FieldShapeValues_State),
+    statesByName: Schema.Record(Schema.String, FieldShapeValues_State),
+    childrenByNumber: Schema.Record(Schema.Number, Schema.suspend((): typeof FieldShapeChild => FieldShapeChild)),
+    timestamps: Schema.Array(GrpcSchema.Timestamp),
+    totals: Schema.Array(GrpcSchema.Int64Value),
+    flagsByName: Schema.Record(Schema.String, GrpcSchema.BoolValue),
+    documents: Schema.Array(GrpcSchema.JsonObject),
+    nothing: Schema.optional(GrpcSchema.Empty),
+  }),
+) {}
+
+export class FieldShapeChild extends Schema.Opaque<FieldShapeChild>()(
+  Schema.Struct({
+    id: Schema.String,
+  }),
+) {}
+
+export const FieldShapeFeature = GrpcService.make(FieldShapeFeature$1, {
+  echo: { input: FieldShapeValues, output: FieldShapeValues },
 });
-export type FieldShapeValues = Schema.Schema.Type<typeof FieldShapeValuesSchema>;
 
-export const FieldShapeChildSchema = Schema.Struct({
-  id: Schema.String,
-});
-export type FieldShapeChild = Schema.Schema.Type<typeof FieldShapeChildSchema>;
-
-export const FieldShapeFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.FieldShapeFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.FieldShapeFeature/Echo",
-      service: FieldShapeFeature,
-      localName: "echo",
-      payloadSchema: FieldShapeValuesSchema,
-      successSchema: FieldShapeValuesSchema,
-    },
-  ],
-]);
-
-export type FieldShapeFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface FieldShapeFeatureClientService {
-  readonly echo: (request: FieldShapeValues, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<FieldShapeValues, FieldShapeFeatureClientError>;
+export class FieldShapeFeatureClient extends Context.Service<FieldShapeFeatureClient, GrpcClient.Client<typeof FieldShapeFeature>>()("features.v1.FieldShapeFeature/Client") {
+  static readonly layer = Layer.effect(FieldShapeFeatureClient, GrpcClient.make(FieldShapeFeature));
+  static readonly layerTest = GrpcClient.layerTest(FieldShapeFeatureClient, FieldShapeFeature);
 }
-
-const makeFieldShapeFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.FieldShapeFeature/Echo", request, options)) as FieldShapeFeatureClientService["echo"],
-  } satisfies FieldShapeFeatureClientService;
-});
-
-export class FieldShapeFeatureClient extends Context.Service<FieldShapeFeatureClient, FieldShapeFeatureClientService>()("features.v1.FieldShapeFeature/FieldShapeFeatureClient", {
-  make: makeFieldShapeFeatureClient,
-}) {}
-
-export const FieldShapeFeatureClientLayer = Layer.effect(FieldShapeFeatureClient, FieldShapeFeatureClient.make);
-
-export interface FieldShapeFeatureImplementation<R = never> {
-  readonly echo: (request: FieldShapeValues, context: CodegenSupport.GrpcServerContext) => Effect.Effect<FieldShapeValues, GrpcStatusError.GrpcStatusError, R>;
-}
-
-export const FieldShapeFeatureHandlers = <R>(
-  implementation: FieldShapeFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.FieldShapeFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as FieldShapeValues, context),
-    },
-  });
 
 ",
   ],
@@ -696,68 +324,32 @@ exports[`proto feature fixtures > snapshots generated output 8`] = `
 // @generated from file maps.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { MapFeature } from "./maps_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcService } from "@effect-grpc/effect-grpc";
+import { MapFeature as MapFeature$1 } from "./maps_pb.js";
 
-export const MapValuesSchema = Schema.Struct({
-  labels: Schema.Record(Schema.String, Schema.String),
-  counts: Schema.Record(Schema.String, Schema.Number),
-  users: Schema.Record(Schema.String, Schema.suspend((): typeof MapUserSchema => MapUserSchema)),
+export class MapValues extends Schema.Opaque<MapValues>()(
+  Schema.Struct({
+    labels: Schema.Record(Schema.String, Schema.String),
+    counts: Schema.Record(Schema.String, Schema.Number),
+    users: Schema.Record(Schema.String, Schema.suspend((): typeof MapUser => MapUser)),
+  }),
+) {}
+
+export class MapUser extends Schema.Opaque<MapUser>()(
+  Schema.Struct({
+    id: Schema.String,
+  }),
+) {}
+
+export const MapFeature = GrpcService.make(MapFeature$1, {
+  echo: { input: MapValues, output: MapValues },
 });
-export type MapValues = Schema.Schema.Type<typeof MapValuesSchema>;
 
-export const MapUserSchema = Schema.Struct({
-  id: Schema.String,
-});
-export type MapUser = Schema.Schema.Type<typeof MapUserSchema>;
-
-export const MapFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.MapFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.MapFeature/Echo",
-      service: MapFeature,
-      localName: "echo",
-      payloadSchema: MapValuesSchema,
-      successSchema: MapValuesSchema,
-    },
-  ],
-]);
-
-export type MapFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface MapFeatureClientService {
-  readonly echo: (request: MapValues, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<MapValues, MapFeatureClientError>;
+export class MapFeatureClient extends Context.Service<MapFeatureClient, GrpcClient.Client<typeof MapFeature>>()("features.v1.MapFeature/Client") {
+  static readonly layer = Layer.effect(MapFeatureClient, GrpcClient.make(MapFeature));
+  static readonly layerTest = GrpcClient.layerTest(MapFeatureClient, MapFeature);
 }
-
-const makeMapFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.MapFeature/Echo", request, options)) as MapFeatureClientService["echo"],
-  } satisfies MapFeatureClientService;
-});
-
-export class MapFeatureClient extends Context.Service<MapFeatureClient, MapFeatureClientService>()("features.v1.MapFeature/MapFeatureClient", {
-  make: makeMapFeatureClient,
-}) {}
-
-export const MapFeatureClientLayer = Layer.effect(MapFeatureClient, MapFeatureClient.make);
-
-export interface MapFeatureImplementation<R = never> {
-  readonly echo: (request: MapValues, context: CodegenSupport.GrpcServerContext) => Effect.Effect<MapValues, GrpcStatusError.GrpcStatusError, R>;
-}
-
-export const MapFeatureHandlers = <R>(
-  implementation: MapFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.MapFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as MapValues, context),
-    },
-  });
 
 ",
   ],
@@ -772,66 +364,30 @@ exports[`proto feature fixtures > snapshots generated output 9`] = `
 // @generated from file oneofs.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { OneofFeature } from "./oneofs_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcService } from "@effect-grpc/effect-grpc";
+import { OneofFeature as OneofFeature$1 } from "./oneofs_pb.js";
 
-export const SearchRequestSchema = Schema.Struct({
-  query: Schema.Union([Schema.Struct({ case: Schema.Literal("id"), value: Schema.String }), Schema.Struct({ case: Schema.Literal("email"), value: Schema.String }), Schema.Struct({ case: Schema.Literal("user"), value: Schema.suspend((): typeof OneofUserSchema => OneofUserSchema) }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
+export class SearchRequest extends Schema.Opaque<SearchRequest>()(
+  Schema.Struct({
+    query: Schema.Union([Schema.Struct({ case: Schema.Literal("id"), value: Schema.String }), Schema.Struct({ case: Schema.Literal("email"), value: Schema.String }), Schema.Struct({ case: Schema.Literal("user"), value: Schema.suspend((): typeof OneofUser => OneofUser) }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
+  }),
+) {}
+
+export class OneofUser extends Schema.Opaque<OneofUser>()(
+  Schema.Struct({
+    id: Schema.String,
+  }),
+) {}
+
+export const OneofFeature = GrpcService.make(OneofFeature$1, {
+  echo: { input: SearchRequest, output: SearchRequest },
 });
-export type SearchRequest = Schema.Schema.Type<typeof SearchRequestSchema>;
 
-export const OneofUserSchema = Schema.Struct({
-  id: Schema.String,
-});
-export type OneofUser = Schema.Schema.Type<typeof OneofUserSchema>;
-
-export const OneofFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.OneofFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.OneofFeature/Echo",
-      service: OneofFeature,
-      localName: "echo",
-      payloadSchema: SearchRequestSchema,
-      successSchema: SearchRequestSchema,
-    },
-  ],
-]);
-
-export type OneofFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface OneofFeatureClientService {
-  readonly echo: (request: SearchRequest, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<SearchRequest, OneofFeatureClientError>;
+export class OneofFeatureClient extends Context.Service<OneofFeatureClient, GrpcClient.Client<typeof OneofFeature>>()("features.v1.OneofFeature/Client") {
+  static readonly layer = Layer.effect(OneofFeatureClient, GrpcClient.make(OneofFeature));
+  static readonly layerTest = GrpcClient.layerTest(OneofFeatureClient, OneofFeature);
 }
-
-const makeOneofFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.OneofFeature/Echo", request, options)) as OneofFeatureClientService["echo"],
-  } satisfies OneofFeatureClientService;
-});
-
-export class OneofFeatureClient extends Context.Service<OneofFeatureClient, OneofFeatureClientService>()("features.v1.OneofFeature/OneofFeatureClient", {
-  make: makeOneofFeatureClient,
-}) {}
-
-export const OneofFeatureClientLayer = Layer.effect(OneofFeatureClient, OneofFeatureClient.make);
-
-export interface OneofFeatureImplementation<R = never> {
-  readonly echo: (request: SearchRequest, context: CodegenSupport.GrpcServerContext) => Effect.Effect<SearchRequest, GrpcStatusError.GrpcStatusError, R>;
-}
-
-export const OneofFeatureHandlers = <R>(
-  implementation: OneofFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.OneofFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as SearchRequest, context),
-    },
-  });
 
 ",
   ],
@@ -846,73 +402,37 @@ exports[`proto feature fixtures > snapshots generated output 10`] = `
 // @generated from file nested_messages.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { NestedMessageFeature } from "./nested_messages_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcService } from "@effect-grpc/effect-grpc";
+import { NestedMessageFeature as NestedMessageFeature$1 } from "./nested_messages_pb.js";
 
-export const NestedOuter_Inner_StatusSchema = Schema.Number;
-export type NestedOuter_Inner_Status = number;
+export const NestedOuter_Inner_Status = Schema.Number;
+export type NestedOuter_Inner_Status = typeof NestedOuter_Inner_Status.Type;
 
-export const NestedOuterSchema = Schema.Struct({
-  inner: Schema.optional(Schema.suspend((): typeof NestedOuter_InnerSchema => NestedOuter_InnerSchema)),
-  items: Schema.Array(Schema.suspend((): typeof NestedOuter_InnerSchema => NestedOuter_InnerSchema)),
-  byId: Schema.Record(Schema.String, Schema.suspend((): typeof NestedOuter_InnerSchema => NestedOuter_InnerSchema)),
-  choice: Schema.Union([Schema.Struct({ case: Schema.Literal("picked"), value: Schema.suspend((): typeof NestedOuter_InnerSchema => NestedOuter_InnerSchema) }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
+export class NestedOuter extends Schema.Opaque<NestedOuter>()(
+  Schema.Struct({
+    inner: Schema.optional(Schema.suspend((): typeof NestedOuter_Inner => NestedOuter_Inner)),
+    items: Schema.Array(Schema.suspend((): typeof NestedOuter_Inner => NestedOuter_Inner)),
+    byId: Schema.Record(Schema.String, Schema.suspend((): typeof NestedOuter_Inner => NestedOuter_Inner)),
+    choice: Schema.Union([Schema.Struct({ case: Schema.Literal("picked"), value: Schema.suspend((): typeof NestedOuter_Inner => NestedOuter_Inner) }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
+  }),
+) {}
+
+export class NestedOuter_Inner extends Schema.Opaque<NestedOuter_Inner>()(
+  Schema.Struct({
+    id: Schema.String,
+    status: NestedOuter_Inner_Status,
+  }),
+) {}
+
+export const NestedMessageFeature = GrpcService.make(NestedMessageFeature$1, {
+  echo: { input: NestedOuter, output: NestedOuter },
 });
-export type NestedOuter = Schema.Schema.Type<typeof NestedOuterSchema>;
 
-export const NestedOuter_InnerSchema = Schema.Struct({
-  id: Schema.String,
-  status: NestedOuter_Inner_StatusSchema,
-});
-export type NestedOuter_Inner = Schema.Schema.Type<typeof NestedOuter_InnerSchema>;
-
-export const NestedMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.NestedMessageFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.NestedMessageFeature/Echo",
-      service: NestedMessageFeature,
-      localName: "echo",
-      payloadSchema: NestedOuterSchema,
-      successSchema: NestedOuterSchema,
-    },
-  ],
-]);
-
-export type NestedMessageFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface NestedMessageFeatureClientService {
-  readonly echo: (request: NestedOuter, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<NestedOuter, NestedMessageFeatureClientError>;
+export class NestedMessageFeatureClient extends Context.Service<NestedMessageFeatureClient, GrpcClient.Client<typeof NestedMessageFeature>>()("features.v1.NestedMessageFeature/Client") {
+  static readonly layer = Layer.effect(NestedMessageFeatureClient, GrpcClient.make(NestedMessageFeature));
+  static readonly layerTest = GrpcClient.layerTest(NestedMessageFeatureClient, NestedMessageFeature);
 }
-
-const makeNestedMessageFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.NestedMessageFeature/Echo", request, options)) as NestedMessageFeatureClientService["echo"],
-  } satisfies NestedMessageFeatureClientService;
-});
-
-export class NestedMessageFeatureClient extends Context.Service<NestedMessageFeatureClient, NestedMessageFeatureClientService>()("features.v1.NestedMessageFeature/NestedMessageFeatureClient", {
-  make: makeNestedMessageFeatureClient,
-}) {}
-
-export const NestedMessageFeatureClientLayer = Layer.effect(NestedMessageFeatureClient, NestedMessageFeatureClient.make);
-
-export interface NestedMessageFeatureImplementation<R = never> {
-  readonly echo: (request: NestedOuter, context: CodegenSupport.GrpcServerContext) => Effect.Effect<NestedOuter, GrpcStatusError.GrpcStatusError, R>;
-}
-
-export const NestedMessageFeatureHandlers = <R>(
-  implementation: NestedMessageFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.NestedMessageFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as NestedOuter, context),
-    },
-  });
 
 ",
   ],
@@ -929,14 +449,15 @@ exports[`proto feature fixtures > snapshots generated output 11`] = `
 
 import { Schema } from "effect";
 
-export const CommonStateSchema = Schema.Number;
-export type CommonState = number;
+export const CommonState = Schema.Number;
+export type CommonState = typeof CommonState.Type;
 
-export const CommonUserSchema = Schema.Struct({
-  id: Schema.String,
-  state: CommonStateSchema,
-});
-export type CommonUser = Schema.Schema.Type<typeof CommonUserSchema>;
+export class CommonUser extends Schema.Opaque<CommonUser>()(
+  Schema.Struct({
+    id: Schema.String,
+    state: CommonState,
+  }),
+) {}
 
 ",
   ],
@@ -946,86 +467,31 @@ export type CommonUser = Schema.Schema.Type<typeof CommonUserSchema>;
 // @generated from file cross_package.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import type { CommonUser } from "./cross_package_common_effect_grpc.js";
-import { CommonStateSchema, CommonUserSchema } from "./cross_package_common_effect_grpc.js";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { CrossPackageFeature } from "./cross_package_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { CommonState, CommonUser } from "./cross_package_common_effect_grpc.js";
+import { GrpcClient, GrpcService } from "@effect-grpc/effect-grpc";
+import { CrossPackageFeature as CrossPackageFeature$1 } from "./cross_package_pb.js";
 
-export const CrossPackageRequestSchema = Schema.Struct({
-  user: Schema.optional(CommonUserSchema),
-  users: Schema.Array(CommonUserSchema),
-  byId: Schema.Record(Schema.String, CommonUserSchema),
-  state: CommonStateSchema,
-  states: Schema.Array(CommonStateSchema),
-  choice: Schema.Union([Schema.Struct({ case: Schema.Literal("picked"), value: CommonUserSchema }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
-});
-export type CrossPackageRequest = Schema.Schema.Type<typeof CrossPackageRequestSchema>;
+export class CrossPackageRequest extends Schema.Opaque<CrossPackageRequest>()(
+  Schema.Struct({
+    user: Schema.optional(CommonUser),
+    users: Schema.Array(CommonUser),
+    byId: Schema.Record(Schema.String, CommonUser),
+    state: CommonState,
+    states: Schema.Array(CommonState),
+    choice: Schema.Union([Schema.Struct({ case: Schema.Literal("picked"), value: CommonUser }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
+  }),
+) {}
 
-export const CrossPackageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.CrossPackageFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.CrossPackageFeature/Echo",
-      service: CrossPackageFeature,
-      localName: "echo",
-      payloadSchema: CrossPackageRequestSchema,
-      successSchema: CrossPackageRequestSchema,
-    },
-  ],
-  [
-    "features.v1.CrossPackageFeature/GetUser",
-    {
-      kind: "unary",
-      tag: "features.v1.CrossPackageFeature/GetUser",
-      service: CrossPackageFeature,
-      localName: "getUser",
-      payloadSchema: CommonUserSchema,
-      successSchema: CommonUserSchema,
-    },
-  ],
-]);
-
-export type CrossPackageFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface CrossPackageFeatureClientService {
-  readonly echo: (request: CrossPackageRequest, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<CrossPackageRequest, CrossPackageFeatureClientError>;
-  readonly getUser: (request: CommonUser, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<CommonUser, CrossPackageFeatureClientError>;
-}
-
-const makeCrossPackageFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.CrossPackageFeature/Echo", request, options)) as CrossPackageFeatureClientService["echo"],
-    getUser: ((request, options) => invoker.unary("features.v1.CrossPackageFeature/GetUser", request, options)) as CrossPackageFeatureClientService["getUser"],
-  } satisfies CrossPackageFeatureClientService;
+export const CrossPackageFeature = GrpcService.make(CrossPackageFeature$1, {
+  echo: { input: CrossPackageRequest, output: CrossPackageRequest },
+  getUser: { input: CommonUser, output: CommonUser },
 });
 
-export class CrossPackageFeatureClient extends Context.Service<CrossPackageFeatureClient, CrossPackageFeatureClientService>()("features.v1.CrossPackageFeature/CrossPackageFeatureClient", {
-  make: makeCrossPackageFeatureClient,
-}) {}
-
-export const CrossPackageFeatureClientLayer = Layer.effect(CrossPackageFeatureClient, CrossPackageFeatureClient.make);
-
-export interface CrossPackageFeatureImplementation<R = never> {
-  readonly echo: (request: CrossPackageRequest, context: CodegenSupport.GrpcServerContext) => Effect.Effect<CrossPackageRequest, GrpcStatusError.GrpcStatusError, R>;
-  readonly getUser: (request: CommonUser, context: CodegenSupport.GrpcServerContext) => Effect.Effect<CommonUser, GrpcStatusError.GrpcStatusError, R>;
+export class CrossPackageFeatureClient extends Context.Service<CrossPackageFeatureClient, GrpcClient.Client<typeof CrossPackageFeature>>()("features.v1.CrossPackageFeature/Client") {
+  static readonly layer = Layer.effect(CrossPackageFeatureClient, GrpcClient.make(CrossPackageFeature));
+  static readonly layerTest = GrpcClient.layerTest(CrossPackageFeatureClient, CrossPackageFeature);
 }
-
-export const CrossPackageFeatureHandlers = <R>(
-  implementation: CrossPackageFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.CrossPackageFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as CrossPackageRequest, context),
-    },
-    "features.v1.CrossPackageFeature/GetUser": {
-      kind: "unary",
-      handler: (request, context) => implementation.getUser(request as CommonUser, context),
-    },
-  });
 
 ",
   ],
@@ -1040,69 +506,32 @@ exports[`proto feature fixtures > snapshots generated output 12`] = `
 // @generated from file optional_scalars.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { OptionalScalarFeature } from "./optional_scalars_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcService } from "@effect-grpc/effect-grpc";
+import { OptionalScalarFeature as OptionalScalarFeature$1 } from "./optional_scalars_pb.js";
 
-export const OptionalStateSchema = Schema.Number;
-export type OptionalState = number;
+export const OptionalState = Schema.Number;
+export type OptionalState = typeof OptionalState.Type;
 
-export const OptionalScalarsSchema = Schema.Struct({
-  name: Schema.optional(Schema.String),
-  enabled: Schema.optional(Schema.Boolean),
-  blob: Schema.optional(Schema.Uint8Array),
-  score: Schema.optional(Schema.Number),
-  total: Schema.optional(Schema.BigInt),
-  state: Schema.optional(OptionalStateSchema),
-});
-export type OptionalScalars = Schema.Schema.Type<typeof OptionalScalarsSchema>;
+export class OptionalScalars extends Schema.Opaque<OptionalScalars>()(
+  Schema.Struct({
+    name: Schema.optional(Schema.String),
+    enabled: Schema.optional(Schema.Boolean),
+    blob: Schema.optional(Schema.Uint8Array),
+    score: Schema.optional(Schema.Number),
+    total: Schema.optional(Schema.BigInt),
+    state: Schema.optional(OptionalState),
+  }),
+) {}
 
-export const OptionalScalarFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.OptionalScalarFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.OptionalScalarFeature/Echo",
-      service: OptionalScalarFeature,
-      localName: "echo",
-      payloadSchema: OptionalScalarsSchema,
-      successSchema: OptionalScalarsSchema,
-    },
-  ],
-]);
-
-export type OptionalScalarFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface OptionalScalarFeatureClientService {
-  readonly echo: (request: OptionalScalars, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<OptionalScalars, OptionalScalarFeatureClientError>;
-}
-
-const makeOptionalScalarFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.OptionalScalarFeature/Echo", request, options)) as OptionalScalarFeatureClientService["echo"],
-  } satisfies OptionalScalarFeatureClientService;
+export const OptionalScalarFeature = GrpcService.make(OptionalScalarFeature$1, {
+  echo: { input: OptionalScalars, output: OptionalScalars },
 });
 
-export class OptionalScalarFeatureClient extends Context.Service<OptionalScalarFeatureClient, OptionalScalarFeatureClientService>()("features.v1.OptionalScalarFeature/OptionalScalarFeatureClient", {
-  make: makeOptionalScalarFeatureClient,
-}) {}
-
-export const OptionalScalarFeatureClientLayer = Layer.effect(OptionalScalarFeatureClient, OptionalScalarFeatureClient.make);
-
-export interface OptionalScalarFeatureImplementation<R = never> {
-  readonly echo: (request: OptionalScalars, context: CodegenSupport.GrpcServerContext) => Effect.Effect<OptionalScalars, GrpcStatusError.GrpcStatusError, R>;
+export class OptionalScalarFeatureClient extends Context.Service<OptionalScalarFeatureClient, GrpcClient.Client<typeof OptionalScalarFeature>>()("features.v1.OptionalScalarFeature/Client") {
+  static readonly layer = Layer.effect(OptionalScalarFeatureClient, GrpcClient.make(OptionalScalarFeature));
+  static readonly layerTest = GrpcClient.layerTest(OptionalScalarFeatureClient, OptionalScalarFeature);
 }
-
-export const OptionalScalarFeatureHandlers = <R>(
-  implementation: OptionalScalarFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.OptionalScalarFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as OptionalScalars, context),
-    },
-  });
 
 ",
   ],
@@ -1117,65 +546,28 @@ exports[`proto feature fixtures > snapshots generated output 13`] = `
 // @generated from file empty_messages.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcSchema, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { Context, Effect, Layer, Schema } from "effect";
-import { EmptyMessageFeature } from "./empty_messages_pb.js";
+import { GrpcClient, GrpcSchema, GrpcService } from "@effect-grpc/effect-grpc";
+import { Context, Layer, Schema } from "effect";
+import { EmptyMessageFeature as EmptyMessageFeature$1 } from "./empty_messages_pb.js";
 
-export const GetStatusRequestSchema = GrpcSchema.Empty;
-export type GetStatusRequest = Schema.Schema.Type<typeof GetStatusRequestSchema>;
+export const GetStatusRequest = GrpcSchema.Empty;
+export type GetStatusRequest = typeof GetStatusRequest.Type;
 
-export const GetStatusResponseSchema = Schema.Struct({
-  status: Schema.String,
-  request: Schema.optional(Schema.suspend((): typeof GetStatusRequestSchema => GetStatusRequestSchema)),
-});
-export type GetStatusResponse = Schema.Schema.Type<typeof GetStatusResponseSchema>;
+export class GetStatusResponse extends Schema.Opaque<GetStatusResponse>()(
+  Schema.Struct({
+    status: Schema.String,
+    request: Schema.optional(Schema.suspend((): typeof GetStatusRequest => GetStatusRequest)),
+  }),
+) {}
 
-export const EmptyMessageFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.EmptyMessageFeature/GetStatus",
-    {
-      kind: "unary",
-      tag: "features.v1.EmptyMessageFeature/GetStatus",
-      service: EmptyMessageFeature,
-      localName: "getStatus",
-      payloadSchema: GetStatusRequestSchema,
-      successSchema: GetStatusResponseSchema,
-    },
-  ],
-]);
-
-export type EmptyMessageFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface EmptyMessageFeatureClientService {
-  readonly getStatus: (request: GetStatusRequest, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<GetStatusResponse, EmptyMessageFeatureClientError>;
-}
-
-const makeEmptyMessageFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    getStatus: ((request, options) => invoker.unary("features.v1.EmptyMessageFeature/GetStatus", request, options)) as EmptyMessageFeatureClientService["getStatus"],
-  } satisfies EmptyMessageFeatureClientService;
+export const EmptyMessageFeature = GrpcService.make(EmptyMessageFeature$1, {
+  getStatus: { input: GetStatusRequest, output: GetStatusResponse },
 });
 
-export class EmptyMessageFeatureClient extends Context.Service<EmptyMessageFeatureClient, EmptyMessageFeatureClientService>()("features.v1.EmptyMessageFeature/EmptyMessageFeatureClient", {
-  make: makeEmptyMessageFeatureClient,
-}) {}
-
-export const EmptyMessageFeatureClientLayer = Layer.effect(EmptyMessageFeatureClient, EmptyMessageFeatureClient.make);
-
-export interface EmptyMessageFeatureImplementation<R = never> {
-  readonly getStatus: (request: GetStatusRequest, context: CodegenSupport.GrpcServerContext) => Effect.Effect<GetStatusResponse, GrpcStatusError.GrpcStatusError, R>;
+export class EmptyMessageFeatureClient extends Context.Service<EmptyMessageFeatureClient, GrpcClient.Client<typeof EmptyMessageFeature>>()("features.v1.EmptyMessageFeature/Client") {
+  static readonly layer = Layer.effect(EmptyMessageFeatureClient, GrpcClient.make(EmptyMessageFeature));
+  static readonly layerTest = GrpcClient.layerTest(EmptyMessageFeatureClient, EmptyMessageFeature);
 }
-
-export const EmptyMessageFeatureHandlers = <R>(
-  implementation: EmptyMessageFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.EmptyMessageFeature/GetStatus": {
-      kind: "unary",
-      handler: (request, context) => implementation.getStatus(request as GetStatusRequest, context),
-    },
-  });
 
 ",
   ],
@@ -1190,202 +582,66 @@ exports[`proto feature fixtures > snapshots generated output 14`] = `
 // @generated from file bytes_collision.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcSchema, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { Context, Effect, Layer, Schema } from "effect";
-import { BytesCollisionFeature } from "./bytes_collision_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { GrpcClient, GrpcSchema, GrpcService } from "@effect-grpc/effect-grpc";
+import { BytesCollisionFeature as BytesCollisionFeature$1 } from "./bytes_collision_pb.js";
 
-export const Grpc$GoogleProtobufTimestampSchema = GrpcSchema.Timestamp;
-export type Grpc$GoogleProtobufTimestamp = Schema.Schema.Type<typeof Grpc$GoogleProtobufTimestampSchema>;
+export class Bytes extends Schema.Opaque<Bytes>()(
+  Schema.Struct({
+    data: Schema.Uint8Array,
+  }),
+) {}
 
-export const BytesSchema = Schema.Struct({
-  data: Schema.Uint8Array,
+export class Choice extends Schema.Opaque<Choice>()(
+  Schema.Struct({
+    pick: Schema.Union([Schema.Struct({ case: Schema.Literal("id"), value: Schema.String }), Schema.Struct({ case: Schema.Literal("blob"), value: Schema.suspend((): typeof Bytes => Bytes) }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
+  }),
+) {}
+
+export class Choice_pickOneof extends Schema.Opaque<Choice_pickOneof>()(
+  Schema.Struct({
+    label: Schema.String,
+  }),
+) {}
+
+export class Shadow extends Schema.Opaque<Shadow>()(
+  Schema.Struct({
+    shadowed: Schema.optional(Schema.suspend((): typeof GrpcGoogleProtobufTimestamp => GrpcGoogleProtobufTimestamp)),
+  }),
+) {}
+
+export class GrpcGoogleProtobufTimestamp extends Schema.Opaque<GrpcGoogleProtobufTimestamp>()(
+  Schema.Struct({
+    at: Schema.optional(GrpcSchema.Timestamp),
+  }),
+) {}
+
+export class GrpcGoogleProtobufBoolValue extends Schema.Opaque<GrpcGoogleProtobufBoolValue>()(
+  Schema.Struct({
+    enabled: Schema.Boolean,
+  }),
+) {}
+
+export class GrpcGoogleProtobufEmpty extends Schema.Opaque<GrpcGoogleProtobufEmpty>()(
+  Schema.Struct({
+    label: Schema.String,
+  }),
+) {}
+
+export const BytesCollisionFeature = GrpcService.make(BytesCollisionFeature$1, {
+  echo: { input: Bytes, output: Bytes },
+  echoChoice: { input: Choice, output: Choice },
+  echoShadow: { input: Shadow, output: Shadow },
+  echoShadowedTimestamp: { input: GrpcGoogleProtobufTimestamp, output: GrpcGoogleProtobufTimestamp },
+  echoShadowedBoolValue: { input: GrpcGoogleProtobufBoolValue, output: GrpcGoogleProtobufBoolValue },
+  echoShadowedEmpty: { input: GrpcGoogleProtobufEmpty, output: GrpcGoogleProtobufEmpty },
+  echoTimestamp: { input: GrpcSchema.Timestamp, output: GrpcSchema.Timestamp },
 });
-export type Bytes = Schema.Schema.Type<typeof BytesSchema>;
 
-export const ChoiceSchema = Schema.Struct({
-  pick: Schema.Union([Schema.Struct({ case: Schema.Literal("id"), value: Schema.String }), Schema.Struct({ case: Schema.Literal("blob"), value: Schema.suspend((): typeof BytesSchema => BytesSchema) }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
-});
-export type Choice = Schema.Schema.Type<typeof ChoiceSchema>;
-
-export const Choice_pickOneofSchema = Schema.Struct({
-  label: Schema.String,
-});
-export type Choice_pickOneof = Schema.Schema.Type<typeof Choice_pickOneofSchema>;
-
-export const ShadowSchema = Schema.Struct({
-  shadowed: Schema.optional(Schema.suspend((): typeof GrpcGoogleProtobufTimestampSchema => GrpcGoogleProtobufTimestampSchema)),
-});
-export type Shadow = Schema.Schema.Type<typeof ShadowSchema>;
-
-export const GrpcGoogleProtobufTimestampSchema = Schema.Struct({
-  at: Schema.optional(GrpcSchema.Timestamp),
-});
-export type GrpcGoogleProtobufTimestamp = Schema.Schema.Type<typeof GrpcGoogleProtobufTimestampSchema>;
-
-export const GrpcGoogleProtobufBoolValueSchema = Schema.Struct({
-  enabled: Schema.Boolean,
-});
-export type GrpcGoogleProtobufBoolValue = Schema.Schema.Type<typeof GrpcGoogleProtobufBoolValueSchema>;
-
-export const GrpcGoogleProtobufEmptySchema = Schema.Struct({
-  label: Schema.String,
-});
-export type GrpcGoogleProtobufEmpty = Schema.Schema.Type<typeof GrpcGoogleProtobufEmptySchema>;
-
-export const BytesCollisionFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.BytesCollisionFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.BytesCollisionFeature/Echo",
-      service: BytesCollisionFeature,
-      localName: "echo",
-      payloadSchema: BytesSchema,
-      successSchema: BytesSchema,
-    },
-  ],
-  [
-    "features.v1.BytesCollisionFeature/EchoChoice",
-    {
-      kind: "unary",
-      tag: "features.v1.BytesCollisionFeature/EchoChoice",
-      service: BytesCollisionFeature,
-      localName: "echoChoice",
-      payloadSchema: ChoiceSchema,
-      successSchema: ChoiceSchema,
-    },
-  ],
-  [
-    "features.v1.BytesCollisionFeature/EchoShadow",
-    {
-      kind: "unary",
-      tag: "features.v1.BytesCollisionFeature/EchoShadow",
-      service: BytesCollisionFeature,
-      localName: "echoShadow",
-      payloadSchema: ShadowSchema,
-      successSchema: ShadowSchema,
-    },
-  ],
-  [
-    "features.v1.BytesCollisionFeature/EchoShadowedTimestamp",
-    {
-      kind: "unary",
-      tag: "features.v1.BytesCollisionFeature/EchoShadowedTimestamp",
-      service: BytesCollisionFeature,
-      localName: "echoShadowedTimestamp",
-      payloadSchema: GrpcGoogleProtobufTimestampSchema,
-      successSchema: GrpcGoogleProtobufTimestampSchema,
-    },
-  ],
-  [
-    "features.v1.BytesCollisionFeature/EchoShadowedBoolValue",
-    {
-      kind: "unary",
-      tag: "features.v1.BytesCollisionFeature/EchoShadowedBoolValue",
-      service: BytesCollisionFeature,
-      localName: "echoShadowedBoolValue",
-      payloadSchema: GrpcGoogleProtobufBoolValueSchema,
-      successSchema: GrpcGoogleProtobufBoolValueSchema,
-    },
-  ],
-  [
-    "features.v1.BytesCollisionFeature/EchoShadowedEmpty",
-    {
-      kind: "unary",
-      tag: "features.v1.BytesCollisionFeature/EchoShadowedEmpty",
-      service: BytesCollisionFeature,
-      localName: "echoShadowedEmpty",
-      payloadSchema: GrpcGoogleProtobufEmptySchema,
-      successSchema: GrpcGoogleProtobufEmptySchema,
-    },
-  ],
-  [
-    "features.v1.BytesCollisionFeature/EchoTimestamp",
-    {
-      kind: "unary",
-      tag: "features.v1.BytesCollisionFeature/EchoTimestamp",
-      service: BytesCollisionFeature,
-      localName: "echoTimestamp",
-      payloadSchema: Grpc$GoogleProtobufTimestampSchema,
-      successSchema: Grpc$GoogleProtobufTimestampSchema,
-    },
-  ],
-]);
-
-export type BytesCollisionFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface BytesCollisionFeatureClientService {
-  readonly echo: (request: Bytes, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Bytes, BytesCollisionFeatureClientError>;
-  readonly echoChoice: (request: Choice, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Choice, BytesCollisionFeatureClientError>;
-  readonly echoShadow: (request: Shadow, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Shadow, BytesCollisionFeatureClientError>;
-  readonly echoShadowedTimestamp: (request: GrpcGoogleProtobufTimestamp, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<GrpcGoogleProtobufTimestamp, BytesCollisionFeatureClientError>;
-  readonly echoShadowedBoolValue: (request: GrpcGoogleProtobufBoolValue, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<GrpcGoogleProtobufBoolValue, BytesCollisionFeatureClientError>;
-  readonly echoShadowedEmpty: (request: GrpcGoogleProtobufEmpty, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<GrpcGoogleProtobufEmpty, BytesCollisionFeatureClientError>;
-  readonly echoTimestamp: (request: Grpc$GoogleProtobufTimestamp, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Grpc$GoogleProtobufTimestamp, BytesCollisionFeatureClientError>;
+export class BytesCollisionFeatureClient extends Context.Service<BytesCollisionFeatureClient, GrpcClient.Client<typeof BytesCollisionFeature>>()("features.v1.BytesCollisionFeature/Client") {
+  static readonly layer = Layer.effect(BytesCollisionFeatureClient, GrpcClient.make(BytesCollisionFeature));
+  static readonly layerTest = GrpcClient.layerTest(BytesCollisionFeatureClient, BytesCollisionFeature);
 }
-
-const makeBytesCollisionFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.BytesCollisionFeature/Echo", request, options)) as BytesCollisionFeatureClientService["echo"],
-    echoChoice: ((request, options) => invoker.unary("features.v1.BytesCollisionFeature/EchoChoice", request, options)) as BytesCollisionFeatureClientService["echoChoice"],
-    echoShadow: ((request, options) => invoker.unary("features.v1.BytesCollisionFeature/EchoShadow", request, options)) as BytesCollisionFeatureClientService["echoShadow"],
-    echoShadowedTimestamp: ((request, options) => invoker.unary("features.v1.BytesCollisionFeature/EchoShadowedTimestamp", request, options)) as BytesCollisionFeatureClientService["echoShadowedTimestamp"],
-    echoShadowedBoolValue: ((request, options) => invoker.unary("features.v1.BytesCollisionFeature/EchoShadowedBoolValue", request, options)) as BytesCollisionFeatureClientService["echoShadowedBoolValue"],
-    echoShadowedEmpty: ((request, options) => invoker.unary("features.v1.BytesCollisionFeature/EchoShadowedEmpty", request, options)) as BytesCollisionFeatureClientService["echoShadowedEmpty"],
-    echoTimestamp: ((request, options) => invoker.unary("features.v1.BytesCollisionFeature/EchoTimestamp", request, options)) as BytesCollisionFeatureClientService["echoTimestamp"],
-  } satisfies BytesCollisionFeatureClientService;
-});
-
-export class BytesCollisionFeatureClient extends Context.Service<BytesCollisionFeatureClient, BytesCollisionFeatureClientService>()("features.v1.BytesCollisionFeature/BytesCollisionFeatureClient", {
-  make: makeBytesCollisionFeatureClient,
-}) {}
-
-export const BytesCollisionFeatureClientLayer = Layer.effect(BytesCollisionFeatureClient, BytesCollisionFeatureClient.make);
-
-export interface BytesCollisionFeatureImplementation<R = never> {
-  readonly echo: (request: Bytes, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Bytes, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoChoice: (request: Choice, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Choice, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoShadow: (request: Shadow, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Shadow, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoShadowedTimestamp: (request: GrpcGoogleProtobufTimestamp, context: CodegenSupport.GrpcServerContext) => Effect.Effect<GrpcGoogleProtobufTimestamp, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoShadowedBoolValue: (request: GrpcGoogleProtobufBoolValue, context: CodegenSupport.GrpcServerContext) => Effect.Effect<GrpcGoogleProtobufBoolValue, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoShadowedEmpty: (request: GrpcGoogleProtobufEmpty, context: CodegenSupport.GrpcServerContext) => Effect.Effect<GrpcGoogleProtobufEmpty, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoTimestamp: (request: Grpc$GoogleProtobufTimestamp, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Grpc$GoogleProtobufTimestamp, GrpcStatusError.GrpcStatusError, R>;
-}
-
-export const BytesCollisionFeatureHandlers = <R>(
-  implementation: BytesCollisionFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.BytesCollisionFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as Bytes, context),
-    },
-    "features.v1.BytesCollisionFeature/EchoChoice": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoChoice(request as Choice, context),
-    },
-    "features.v1.BytesCollisionFeature/EchoShadow": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoShadow(request as Shadow, context),
-    },
-    "features.v1.BytesCollisionFeature/EchoShadowedTimestamp": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoShadowedTimestamp(request as GrpcGoogleProtobufTimestamp, context),
-    },
-    "features.v1.BytesCollisionFeature/EchoShadowedBoolValue": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoShadowedBoolValue(request as GrpcGoogleProtobufBoolValue, context),
-    },
-    "features.v1.BytesCollisionFeature/EchoShadowedEmpty": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoShadowedEmpty(request as GrpcGoogleProtobufEmpty, context),
-    },
-    "features.v1.BytesCollisionFeature/EchoTimestamp": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoTimestamp(request as Grpc$GoogleProtobufTimestamp, context),
-    },
-  });
 
 ",
   ],
@@ -1402,10 +658,11 @@ exports[`proto feature fixtures > snapshots generated output 15`] = `
 
 import { Schema } from "effect";
 
-export const WidgetSchema = Schema.Struct({
-  id: Schema.String,
-});
-export type Widget = Schema.Schema.Type<typeof WidgetSchema>;
+export class Widget extends Schema.Opaque<Widget>()(
+  Schema.Struct({
+    id: Schema.String,
+  }),
+) {}
 
 ",
   ],
@@ -1415,82 +672,27 @@ export type Widget = Schema.Schema.Type<typeof WidgetSchema>;
 // @generated from file same_name.proto (package features.v1, syntax proto3)
 /* eslint-disable */
 
-import { Context, Effect, Layer, Schema } from "effect";
-import type { Widget as Widget$1 } from "./same_name_common_effect_grpc.js";
-import { WidgetSchema as WidgetSchema$1 } from "./same_name_common_effect_grpc.js";
-import { CodegenSupport, GrpcInvoker, GrpcMethodRegistry, GrpcServerProtocol, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import { SameNameFeature } from "./same_name_pb.js";
+import { Context, Layer, Schema } from "effect";
+import { Widget as Widget$1 } from "./same_name_common_effect_grpc.js";
+import { GrpcClient, GrpcService } from "@effect-grpc/effect-grpc";
+import { SameNameFeature as SameNameFeature$1 } from "./same_name_pb.js";
 
-export const WidgetSchema = Schema.Struct({
-  id: Schema.String,
-  parent: Schema.optional(WidgetSchema$1),
-});
-export type Widget = Schema.Schema.Type<typeof WidgetSchema>;
+export class Widget extends Schema.Opaque<Widget>()(
+  Schema.Struct({
+    id: Schema.String,
+    parent: Schema.optional(Widget$1),
+  }),
+) {}
 
-export const SameNameFeatureGrpcRegistry = new Map<string, GrpcMethodRegistry.GrpcMethodEntry>([
-  [
-    "features.v1.SameNameFeature/Echo",
-    {
-      kind: "unary",
-      tag: "features.v1.SameNameFeature/Echo",
-      service: SameNameFeature,
-      localName: "echo",
-      payloadSchema: WidgetSchema,
-      successSchema: WidgetSchema,
-    },
-  ],
-  [
-    "features.v1.SameNameFeature/EchoCommon",
-    {
-      kind: "unary",
-      tag: "features.v1.SameNameFeature/EchoCommon",
-      service: SameNameFeature,
-      localName: "echoCommon",
-      payloadSchema: WidgetSchema$1,
-      successSchema: WidgetSchema$1,
-    },
-  ],
-]);
-
-export type SameNameFeatureClientError = GrpcStatusError.GrpcStatusError;
-
-export interface SameNameFeatureClientService {
-  readonly echo: (request: Widget, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Widget, SameNameFeatureClientError>;
-  readonly echoCommon: (request: Widget$1, options?: CodegenSupport.GrpcCallOptions) => Effect.Effect<Widget$1, SameNameFeatureClientError>;
-}
-
-const makeSameNameFeatureClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    echo: ((request, options) => invoker.unary("features.v1.SameNameFeature/Echo", request, options)) as SameNameFeatureClientService["echo"],
-    echoCommon: ((request, options) => invoker.unary("features.v1.SameNameFeature/EchoCommon", request, options)) as SameNameFeatureClientService["echoCommon"],
-  } satisfies SameNameFeatureClientService;
+export const SameNameFeature = GrpcService.make(SameNameFeature$1, {
+  echo: { input: Widget, output: Widget },
+  echoCommon: { input: Widget$1, output: Widget$1 },
 });
 
-export class SameNameFeatureClient extends Context.Service<SameNameFeatureClient, SameNameFeatureClientService>()("features.v1.SameNameFeature/SameNameFeatureClient", {
-  make: makeSameNameFeatureClient,
-}) {}
-
-export const SameNameFeatureClientLayer = Layer.effect(SameNameFeatureClient, SameNameFeatureClient.make);
-
-export interface SameNameFeatureImplementation<R = never> {
-  readonly echo: (request: Widget, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Widget, GrpcStatusError.GrpcStatusError, R>;
-  readonly echoCommon: (request: Widget$1, context: CodegenSupport.GrpcServerContext) => Effect.Effect<Widget$1, GrpcStatusError.GrpcStatusError, R>;
+export class SameNameFeatureClient extends Context.Service<SameNameFeatureClient, GrpcClient.Client<typeof SameNameFeature>>()("features.v1.SameNameFeature/Client") {
+  static readonly layer = Layer.effect(SameNameFeatureClient, GrpcClient.make(SameNameFeature));
+  static readonly layerTest = GrpcClient.layerTest(SameNameFeatureClient, SameNameFeature);
 }
-
-export const SameNameFeatureHandlers = <R>(
-  implementation: SameNameFeatureImplementation<R>,
-): Effect.Effect<GrpcServerProtocol.GrpcHandlers, never, R> =>
-  GrpcServerProtocol.handlersEffect<R>({
-    "features.v1.SameNameFeature/Echo": {
-      kind: "unary",
-      handler: (request, context) => implementation.echo(request as Widget, context),
-    },
-    "features.v1.SameNameFeature/EchoCommon": {
-      kind: "unary",
-      handler: (request, context) => implementation.echoCommon(request as Widget$1, context),
-    },
-  });
 
 ",
   ],

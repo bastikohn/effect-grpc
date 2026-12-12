@@ -1,24 +1,24 @@
 # Limitations
 
-The prototype supports all four gRPC method kinds: unary, server-streaming,
+All four gRPC method kinds are supported: unary, server-streaming,
 client-streaming, and bidi-streaming.
 
 ## Streaming Semantics
 
 Consequences of bridging `Stream` and connect `AsyncIterable` directly over
-one transport and registry:
+one transport:
 
 - There is no Effect-native middleware hook on either side; cross-cutting
   behavior belongs in connect interceptors — `interceptors` on
-  `GrpcClientProtocol.layer` and on `GrpcNodeServer.serve`/`serveAll` (see
+  `GrpcNodeClient.layerProtocol` and on `GrpcNodeServer.layer`/`make` (see
   [server context](server-context.md)). Server interceptors run after
   connect has parsed the request, so they are not an early admission layer,
-  and they are not run by `GrpcInvoker.layerInMemory`.
+  and they are not run by `GrpcClient.layerProtocolInMemory`.
 - A positive `timeoutMs` bounds the full call lifetime for all four method
-  kinds, including with `GrpcInvoker.layerInMemory`. The in-memory adapter
-  does not emulate wire framing or native server interceptors.
+  kinds, including with `GrpcClient.layerProtocolInMemory`. The in-memory
+  protocol does not emulate wire framing or native server interceptors.
 - Handlers observe the incoming deadline through
-  `GrpcServerContext.remainingTimeoutMs()` but nothing propagates it to
+  `CallContext.remainingTimeoutMs()` but nothing propagates it to
   outgoing calls automatically; response headers and trailers cannot be set
   from a handler yet.
 - gRPC has no channel for a client-side error other than cancelling the call.

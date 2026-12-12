@@ -1,15 +1,12 @@
 import { Effect, Stream } from "effect";
 
-import {
-  FeatureShowcaseServiceGrpcRegistry,
-  FeatureShowcaseServiceHandlers,
-  type FeatureShowcaseServiceImplementation,
-} from "@effect-grpc/simple-proto/generated/features/v1/showcase_effect_grpc";
+import { GrpcServer } from "@effect-grpc/effect-grpc";
+import { FeatureShowcaseService } from "@effect-grpc/simple-proto/generated/features/v1/showcase_effect_grpc";
 
 // A second service on the same server, showing the wider protobuf surface:
 // client- and bidi-streaming methods, repeated/map/oneof fields, well-known
 // types.
-const implementation: FeatureShowcaseServiceImplementation = {
+export const FeatureShowcaseLive = GrpcServer.handlers(FeatureShowcaseService, {
   describe: (request) =>
     Effect.succeed({
       request,
@@ -35,9 +32,4 @@ const implementation: FeatureShowcaseServiceImplementation = {
       text: `echo: ${message.text}`,
       sequence: message.sequence + 1,
     })),
-};
-
-export const featureShowcaseService = {
-  registry: FeatureShowcaseServiceGrpcRegistry,
-  handlers: FeatureShowcaseServiceHandlers(implementation),
-};
+});

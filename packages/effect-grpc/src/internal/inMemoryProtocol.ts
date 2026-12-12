@@ -77,7 +77,10 @@ export const makeInMemory = <R>(
       invoke(method, input, options).pipe(
         Effect.flatMap((result) =>
           withDeadline(
-            Effect.updateContext(result as HandlerEffect, provide),
+            Effect.updateContext(
+              Effect.scoped(result as HandlerEffect),
+              provide,
+            ),
             callTimeoutMs(options),
           ),
         ),
@@ -92,7 +95,10 @@ export const makeInMemory = <R>(
         invoke(method, input, options).pipe(
           Effect.map((result) =>
             withStreamDeadline(
-              Stream.updateContext(result as HandlerStream, provide),
+              Stream.updateContext(
+                Stream.scoped(result as HandlerStream),
+                provide,
+              ),
               callTimeoutMs(options),
             ),
           ),

@@ -10,6 +10,7 @@ message MapValues {
   map<string, string> labels = 1;
   map<string, int32> counts = 2;
   map<string, MapUser> users = 3;
+  map<bool, string> switches = 4;
 }
 
 message MapUser {

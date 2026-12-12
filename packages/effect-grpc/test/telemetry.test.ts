@@ -347,20 +347,24 @@ describe("client telemetry", () => {
     expect(duration.attributes?.["server.port"]).toBeUndefined();
   });
 
-  it("respects a caller-provided traceparent", async () => {
+  it.each([
+    ["traceparent", "00-11111111111111111111111111111111-2222222222222222-01"],
+    ["b3", "11111111111111111111111111111111-2222222222222222-1"],
+  ])("leaves caller-provided %s propagation alone", async (key, provided) => {
     const telemetry = makeTestTelemetry();
     const { transport, headers } = fakeTransport({ unary: () => "ok" });
-    const provided = "00-11111111111111111111111111111111-2222222222222222-01";
 
     await Effect.runPromise(
       telemetry.provide(
         TestClient.use((client) =>
-          client.get("x", { metadata: [["traceparent", provided]] }),
+          client.get("x", { metadata: [[key, provided]] }),
         ).pipe(Effect.provide(clientLayer(transport))),
       ),
     );
 
-    expect(headers[0]?.get("traceparent")).toBe(provided);
+    expect([headers[0]?.get("traceparent"), headers[0]?.get("b3")]).toEqual(
+      key === "traceparent" ? [provided, null] : [null, provided],
+    );
   });
 
   it("does not inject a traceparent for noop spans", async () => {

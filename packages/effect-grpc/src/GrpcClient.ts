@@ -142,10 +142,13 @@ export const layerProtocolConnect = (options: {
  * `cancelled` while the caller gets its own error back. Handlers run with
  * the services this layer was given, as a server's do.
  *
- * Two things differ from the wire. Values pass by reference, so the method
- * schemas never run and cannot reject a value. And a handler defect reaches
- * the caller as that defect, where a server would answer `internal` — a
- * broken test handler fails the test instead of looking like a server error.
+ * Three things differ from the wire. Values pass by reference, so the method
+ * schemas never run and cannot reject a value. A handler defect reaches the
+ * caller as that defect, where a server would answer `internal` — a broken
+ * test handler fails the test instead of looking like a server error. And
+ * the request stream is pulled only as the handler reads it, so a failure
+ * the handler never reaches goes unnoticed, where the wire sends requests
+ * ahead of the handler and cancels the call.
  */
 export const layerProtocolInMemory = <
   Services extends ReadonlyArray<GrpcServer.Handlers<any>>,
@@ -172,7 +175,11 @@ export const layerTest =
     service: Service,
   ) =>
   <Impl extends TestImplementation<Service, any>>(
-    implementation: Impl,
+    // Inferring `Impl` as a whole skips the excess-property check, which is
+    // what catches a misspelt method here, where every method is optional.
+    implementation: Impl & {
+      readonly [Name in Exclude<keyof Impl, keyof Service["methods"]>]: never;
+    },
   ): Layer.Layer<Id, never, GrpcServer.ImplementationRequirements<Impl>> =>
     Layer.effect(tag, make(service)).pipe(
       Layer.provide(

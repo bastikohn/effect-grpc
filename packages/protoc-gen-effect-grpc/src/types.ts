@@ -81,7 +81,7 @@ export interface MapFieldModel {
 
 export interface MapKeyModel {
   readonly kind: "map-key";
-  readonly type: "number" | "string";
+  readonly type: "number" | "string" | "boolean";
 }
 
 export interface OneofFieldModel {
@@ -95,7 +95,14 @@ export interface OneofCaseModel {
   readonly value: FieldValueModel;
 }
 
-export type ScalarKind = "string" | "number" | "boolean" | "bytes" | "bigint";
+/** `decimal` is a 64-bit integer as its decimal string (`jstype = JS_STRING`). */
+export type ScalarKind =
+  | "string"
+  | "number"
+  | "boolean"
+  | "bytes"
+  | "bigint"
+  | "decimal";
 
 export interface ServiceModel {
   readonly name: string;

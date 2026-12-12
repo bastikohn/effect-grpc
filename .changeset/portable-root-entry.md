@@ -14,5 +14,7 @@ entry point.
   instead of a dependency. Install it next to `@connectrpc/connect`, at the
   same version, to use the `/node` entry; apps that use only the package root
   no longer install it.
+- The `@bufbuild/protobuf` peer range starts at `2.5.0`, the first version
+  with the `codegenv2` entry the package has always imported.
 - Binary (`-bin`) metadata is emitted as unpadded base64, as the gRPC spec asks
   of senders; padded and unpadded values are both accepted.

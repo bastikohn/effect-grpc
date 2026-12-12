@@ -1,4 +1,4 @@
-import type { Printable } from "@bufbuild/protoplugin";
+import { safeIdentifier, type Printable } from "@bufbuild/protoplugin";
 
 import { generateSchemas } from "./generateSchemas.js";
 import { clientName } from "./naming.js";
@@ -20,7 +20,7 @@ import type { GeneratorFile, MethodTypeModel } from "./types.js";
  * handler types, routing — the runtime derives from the definition.
  */
 export const generateFile = (file: GeneratorFile): ReadonlyArray<Printable> => {
-  assertUniqueNames(file);
+  assertUsableNames(file);
   return [
     ...generateSchemas(file),
     ...file.services.flatMap((service): ReadonlyArray<Printable> => {
@@ -85,18 +85,40 @@ const methodSchemaRef = (type: MethodTypeModel): Printable =>
       ? type.name
       : sym.effectValue(type.importedFrom, type.name);
 
+// Reserved words protoplugin's `safeIdentifier` lets through that are still
+// no legal class, const or type name in a strict-mode TypeScript module.
+const reservedNames = new Set([
+  "eval",
+  "arguments",
+  "await",
+  "undefined",
+  "unknown",
+  "any",
+  "never",
+  "symbol",
+]);
+
 /**
  * Every generated declaration shares the file's namespace, so e.g. a message
  * named like a generated client (`UserServiceClient`) would be declared
  * twice: protoplugin aliases colliding imports, never local declarations.
+ * Names are public API, so reserved words are rejected rather than renamed.
  */
-const assertUniqueNames = (file: GeneratorFile) => {
+const assertUsableNames = (file: GeneratorFile) => {
   const names = [
     ...[...file.enums, ...file.messages, ...file.services].map(
       (declaration) => declaration.name,
     ),
     ...file.services.map((service) => clientName(service.name)),
   ];
+  const reserved = names.find(
+    (name) => safeIdentifier(name) !== name || reservedNames.has(name),
+  );
+  if (reserved !== undefined) {
+    throw new Error(
+      `${file.protoFileName}: the generated name ${reserved} is a reserved word in JavaScript or TypeScript; rename the message, enum or service.`,
+    );
+  }
   const duplicate = names.find((name, index) => names.indexOf(name) !== index);
   if (duplicate !== undefined) {
     throw new Error(

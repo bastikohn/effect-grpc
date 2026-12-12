@@ -87,6 +87,9 @@ const ServerLive = GrpcNodeServer.layer({
 }).pipe(Layer.provide(Users.layer));
 ```
 
+Each call runs in a `Scope` of its own, so a handler can acquire a resource
+with `Effect.acquireRelease` and have it released when the call ends.
+
 `GrpcNodeServer.make` is the same server as a scoped effect; it returns the
 address it bound, which is what you want with `port: 0` in tests.
 
@@ -188,7 +191,8 @@ Layer.unwrap(
 
 For tokens minted by an auth endpoint and re-minted on a cadence, provide the
 `BearerToken` service with `layerRefreshingToken`: it acquires once, holds the
-token in a `Ref`, and forks a scoped daemon that re-mints every `interval`.
+token in a `Ref`, and forks a scoped daemon that re-mints it right away and
+then every `interval`.
 Refresh failures are logged and skipped — the previous token stays in place
 until the next tick — so bake retries for transient failures into `refresh`:
 

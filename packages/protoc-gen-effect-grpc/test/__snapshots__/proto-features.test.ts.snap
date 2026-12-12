@@ -196,10 +196,10 @@ export class Int64Scalars extends Schema.Opaque<Int64Scalars>()(
     delta: Schema.BigInt,
     hash: Schema.BigInt.check(Schema.isGreaterThanOrEqualToBigInt(0n)),
     value: Schema.BigInt,
-    textId: Schema.String,
-    textCount: Schema.optional(Schema.String),
-    textDeltas: Schema.Array(Schema.String),
-    textChoice: Schema.Union([Schema.Struct({ case: Schema.Literal("textHash"), value: Schema.String }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
+    textId: Schema.String.check(Schema.isPattern(/^-?[0-9]+$/)),
+    textCount: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9]+$/))),
+    textDeltas: Schema.Array(Schema.String.check(Schema.isPattern(/^-?[0-9]+$/))),
+    textChoice: Schema.Union([Schema.Struct({ case: Schema.Literal("textHash"), value: Schema.String.check(Schema.isPattern(/^[0-9]+$/)) }), Schema.Struct({ case: Schema.Undefined, value: Schema.optional(Schema.Undefined) })]),
   }),
 ) {}
 
@@ -337,6 +337,7 @@ export class MapValues extends Schema.Opaque<MapValues>()(
     labels: Schema.Record(Schema.String, Schema.String),
     counts: Schema.Record(Schema.String, Schema.Number),
     users: Schema.Record(Schema.String, Schema.suspend((): typeof MapUser => MapUser)),
+    switches: Schema.Record(Schema.String, Schema.String).check(Schema.isPropertyNames(Schema.Literals(["true", "false"]))),
   }),
 ) {}
 

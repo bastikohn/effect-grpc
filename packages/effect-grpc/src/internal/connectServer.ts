@@ -206,7 +206,7 @@ export const makeRoutes = Effect.fnUntraced(function* <R>(
     (request: unknown, handlerContext: HandlerContext) =>
       handleEffectCall(method, handlerContext, (callContext) =>
         handlerInput(method, request, handlerContext.signal).pipe(
-          Effect.flatMap((input) => handler(input, callContext)),
+          Effect.flatMap((input) => Effect.scoped(handler(input, callContext))),
           Effect.flatMap((value) => Codec.encodeOutput(method, value)),
         ),
       );
@@ -217,7 +217,7 @@ export const makeRoutes = Effect.fnUntraced(function* <R>(
       handleStreamCall(method, handlerContext, (callContext) =>
         Stream.unwrap(
           handlerInput(method, request, handlerContext.signal).pipe(
-            Effect.map((input) => handler(input, callContext)),
+            Effect.map((input) => Stream.scoped(handler(input, callContext))),
           ),
         ).pipe(Stream.mapEffect((value) => Codec.encodeOutput(method, value))),
       );

@@ -82,23 +82,24 @@ export const make = Effect.fnUntraced(function* <
     // connect wants a mutable array; copy so the caller's stays untouched.
     interceptors: [...(options.interceptors ?? [])],
   });
-  const { server } = yield* Effect.acquireRelease(
-    Effect.promise(() => listen(options, handler)),
-    ({ server, sessions }) =>
-      Effect.promise(() =>
-        closeServer(server, sessions, options.shutdownTimeoutMs ?? 5_000),
-      ).pipe(
-        Effect.andThen(Effect.logInfo(`gRPC server stopped on ${address}`)),
-      ),
-  );
-  const { port } = server.address() as AddressInfo;
-  const address = `${options.host}:${port}`;
   // Past startup a server error — a failed accept when file descriptors run
   // out — is logged: left without a listener, it would crash the process.
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
-  server.on("error", (error) => {
-    runFork(Effect.logError(`gRPC server error on ${address}`, error));
-  });
+  const { port } = yield* Effect.acquireRelease(
+    Effect.promise(() =>
+      listen(options, handler, (error) => {
+        runFork(Effect.logError("gRPC server error", error));
+      }),
+    ),
+    ({ server, sessions, port }) =>
+      Effect.promise(() =>
+        closeServer(server, sessions, options.shutdownTimeoutMs ?? 5_000),
+      ).pipe(
+        Effect.andThen(
+          Effect.logInfo(`gRPC server stopped on ${options.host}:${port}`),
+        ),
+      ),
+  );
   const security =
     options.tls === undefined
       ? ""
@@ -106,7 +107,9 @@ export const make = Effect.fnUntraced(function* <
         ? " (TLS)"
         : " (mTLS)";
 
-  yield* Effect.logInfo(`gRPC server listening on ${address}${security}`);
+  yield* Effect.logInfo(
+    `gRPC server listening on ${options.host}:${port}${security}`,
+  );
   return { host: options.host, port };
 });
 
@@ -135,12 +138,17 @@ type NodeHttp2Server = http2.Http2Server | http2.Http2SecureServer;
 interface ListeningServer {
   readonly server: NodeHttp2Server;
   readonly sessions: ReadonlySet<http2.ServerHttp2Session>;
+  readonly port: number;
 }
 
-/** Binds the server, resolving once it listens and rejecting if it cannot. */
+/**
+ * Binds the server, resolving once it listens and rejecting if it cannot.
+ * From then on its errors go to `onError`.
+ */
 const listen = (
   options: Pick<Options, "host" | "port" | "tls">,
   handler: ReturnType<typeof connectNodeAdapter>,
+  onError: (error: Error) => void,
 ) =>
   new Promise<ListeningServer>((resolve, reject) => {
     const sessions = new Set<http2.ServerHttp2Session>();
@@ -154,15 +162,17 @@ const listen = (
         sessions.delete(session);
       });
     });
-    const onError = (error: Error) => {
+    const onBindError = (error: Error) => {
       server.off("listening", onListening);
       reject(error);
     };
     const onListening = () => {
-      server.off("error", onError);
-      resolve({ server, sessions });
+      server.off("error", onBindError);
+      server.on("error", onError);
+      const { port } = server.address() as AddressInfo;
+      resolve({ server, sessions, port });
     };
-    server.once("error", onError);
+    server.once("error", onBindError);
     server.once("listening", onListening);
     server.listen(options.port, options.host);
   });
@@ -194,8 +204,10 @@ const closeServer = (
       resolve();
     };
     const forceDestroy = setTimeout(() => {
+      // `close()` below already marked every session `closed`; one still
+      // here has calls that did not finish in time.
       for (const session of sessions) {
-        if (!session.closed && !session.destroyed) {
+        if (!session.destroyed) {
           session.destroy();
         }
       }

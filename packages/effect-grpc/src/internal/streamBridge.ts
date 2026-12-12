@@ -121,8 +121,8 @@ export const responseStream = <E>(
 
 /**
  * Server request side: bridges connect's request `AsyncIterable` into the
- * Effect `Stream` a streaming handler consumes, distinguishing a half-close
- * from a cancellation.
+ * Effect `Stream` a streaming handler consumes, failing it when the call is
+ * already known to be cancelled as the requests end.
  *
  * connect's request iterable queues a `return()` issued while a `next()` is
  * pending until that pull settles — but a handler that stops consuming
@@ -138,9 +138,10 @@ export const requestStream = <E>(options: {
   readonly onCancelled: () => E;
 }): Stream.Stream<unknown, E> =>
   Stream.fromAsyncIterable(options.requests, options.onError).pipe(
-    // connect-node surfaces a client cancellation as a clean end of the
-    // request iterable plus an aborted handler signal; distinguish it from a
-    // half-close so handlers do not treat a truncated stream as complete.
+    // A Node client that cancels ends its request stream before resetting
+    // it, so a cancellation reads as a clean end followed by an abort. Best
+    // effort: when the abort has already surfaced, the truncated stream
+    // fails; when it trails the end, nothing here can tell them apart.
     Stream.concat(
       Stream.suspend(() =>
         options.signal.aborted

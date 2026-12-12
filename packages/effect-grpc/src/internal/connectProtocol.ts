@@ -313,15 +313,16 @@ const callOptionsFor = (
   const headers = GrpcMetadata.toHeaders(
     options?.metadata ?? GrpcMetadata.empty,
   );
+  // Propagation the caller supplies wins: a second header naming this
+  // call's span would have the server parent to it instead.
   if (
     !headers.has("traceparent") &&
+    !headers.has("b3") &&
     span.traceId !== "noop" &&
     span.spanId !== "noop"
   ) {
     const propagation = GrpcTracing.propagationHeaders(span);
-    if (!headers.has("b3")) {
-      headers.set("b3", propagation["b3"]);
-    }
+    headers.set("b3", propagation["b3"]);
     headers.set("traceparent", propagation["traceparent"]);
   }
   const timeoutMs = callTimeoutMs(options);

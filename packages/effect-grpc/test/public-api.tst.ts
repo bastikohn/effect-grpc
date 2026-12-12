@@ -201,6 +201,11 @@ describe("GrpcClient", () => {
     expect(TestClient.layerTest).type.not.toBeCallableWith({
       get: () => Effect.succeed(42),
     });
+    // A misspelt method would otherwise go unnoticed until its call fails.
+    expect(TestClient.layerTest).type.not.toBeCallableWith({
+      get: (request: string) => Effect.succeed(request),
+      wacth: () => Stream.make("x"),
+    });
   });
 
   it("adapts a metadata effect into an interceptor, keeping its requirements", () => {
@@ -259,8 +264,15 @@ describe("GrpcServer", () => {
 
   it("infers handler requirements and carries them through the server", () => {
     expect(usersHandlers).type.toBe<GrpcServer.Handlers<Users>>();
-    // A point-free handler hides its requirements behind a generic
-    // signature: they surface as `unknown`, which no server accepts.
+    // A point-free handler that needs nothing says so.
+    expect(
+      GrpcServer.handlers(TestService, {
+        ...implementation,
+        chat: Stream.map((request: string) => request),
+      }),
+    ).type.toBe<GrpcServer.Handlers>();
+    // One that needs a service hides it behind a generic signature: its
+    // requirements surface as `unknown`, which no server accepts.
     expect(
       GrpcServer.handlers(TestService, {
         ...implementation,
@@ -269,6 +281,14 @@ describe("GrpcServer", () => {
         ),
       }),
     ).type.toBe<GrpcServer.Handlers<unknown>>();
+    // The per-call scope is the server's to provide.
+    expect(
+      GrpcServer.handlers(TestService, {
+        ...implementation,
+        get: (request) =>
+          Effect.acquireRelease(Effect.succeed(request), () => Effect.void),
+      }),
+    ).type.toBe<GrpcServer.Handlers>();
     expect(GrpcHealth.handlers).type.toBe<
       GrpcServer.Handlers<GrpcHealth.GrpcHealth>
     >();

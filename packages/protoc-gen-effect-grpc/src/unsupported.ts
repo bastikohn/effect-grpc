@@ -17,18 +17,15 @@ export const supportedField = (field: DescField): void => {
       "proto2 required fields",
     );
   }
-  if (field.fieldKind === "scalar") {
-    if (
-      field.proto.defaultValue !== undefined &&
-      field.proto.defaultValue !== ""
-    ) {
-      unsupportedField(
-        field,
-        `proto2 default field ${field.parent.typeName}.${field.name}`,
-        "proto2 default values",
-      );
-    }
-    return;
+  if (
+    field.proto.defaultValue !== undefined &&
+    field.proto.defaultValue !== ""
+  ) {
+    unsupportedField(
+      field,
+      `proto2 default field ${field.parent.typeName}.${field.name}`,
+      "proto2 default values",
+    );
   }
   const message =
     field.fieldKind === "message" ||

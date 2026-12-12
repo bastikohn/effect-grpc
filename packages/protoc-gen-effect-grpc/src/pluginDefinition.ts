@@ -42,6 +42,15 @@ export const plugin = createEcmaScriptPlugin({
   name: "protoc-gen-effect-grpc",
   version: packageVersion,
   generateTs(schema) {
+    // protoplugin produces the `js` and `dts` targets (the default is
+    // `js+dts`) by transpiling each generated file on its own, where its
+    // imports cannot be resolved and every generated type becomes `any`.
+    const target = schema.targets.join("+");
+    if (target !== "ts") {
+      throw new Error(
+        `protoc-gen-effect-grpc: target=${target} is not supported; pass target=ts and compile the generated TypeScript with your project.`,
+      );
+    }
     for (const file of schema.files) {
       const model = modelFromFile(file);
       const generated = schema.generateFile(
@@ -163,7 +172,7 @@ const valueModel = (
       return {
         kind: "scalar",
         name,
-        type: type === "bigint" && value.longAsString ? "string" : type,
+        type: type === "bigint" && value.longAsString ? "decimal" : type,
         unsigned: isUnsignedScalar(value.scalar),
       };
     }
@@ -210,6 +219,8 @@ const mapKeyModel = (
     case ScalarType.FIXED32:
     case ScalarType.SFIXED32:
       return { kind: "map-key", type: "number" };
+    case ScalarType.BOOL:
+      return { kind: "map-key", type: "boolean" };
     default:
       return { kind: "map-key", type: "string" };
   }

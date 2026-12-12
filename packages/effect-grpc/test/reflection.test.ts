@@ -2,10 +2,12 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { fileDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import { base64Encode } from "@bufbuild/protobuf/wire";
 import { FileDescriptorProtoSchema } from "@bufbuild/protobuf/wkt";
+import { Effect, Layer, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
 import * as GrpcHealth from "../src/GrpcHealth.js";
-import type * as GrpcMethodRegistry from "../src/GrpcMethodRegistry.js";
+import * as GrpcNodeClient from "../src/GrpcNodeClient.js";
+import * as GrpcNodeServer from "../src/GrpcNodeServer.js";
 import * as GrpcReflection from "../src/GrpcReflection.js";
 
 /** `grpc::StatusCode` wire values used by reflection error responses. */
@@ -19,8 +21,8 @@ const decodeFileName = (bytes: Uint8Array): string =>
 
 describe("GrpcReflection index", () => {
   const index = GrpcReflection.makeIndex([
-    GrpcHealth.HealthGrpcRegistry,
-    GrpcReflection.ReflectionGrpcRegistry,
+    GrpcHealth.Health.desc,
+    GrpcReflection.ServerReflection.desc,
   ]);
 
   it("lists every registered service, sorted", () => {
@@ -155,12 +157,7 @@ describe("GrpcReflection index with imports and extensions", () => {
     base64Encode(toBinary(FileDescriptorProtoSchema, protoA)),
     [genFileB],
   );
-  // makeIndex only reads `entry.service`; the rest of the registry entry is
-  // irrelevant to indexing.
-  const registry = new Map([
-    ["test.a.AService/Do", { service: serviceDesc(genFileA, 0) }],
-  ]) as unknown as GrpcMethodRegistry.GrpcMethodRegistry;
-  const index = GrpcReflection.makeIndex([registry]);
+  const index = GrpcReflection.makeIndex([serviceDesc(genFileA, 0)]);
 
   it("returns the transitive import closure, requested file first", () => {
     const response = GrpcReflection.respond(index, {
@@ -242,6 +239,71 @@ describe("GrpcReflection index with imports and extensions", () => {
     expect(unknown.messageResponse).toMatchObject({
       case: "errorResponse",
       value: { errorCode: NOT_FOUND },
+    });
+  });
+});
+
+describe("GrpcReflection.handlers", () => {
+  it("serves reflection for itself and the services next to it over a real socket", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const services = [GrpcHealth.handlers];
+        const { port } = yield* GrpcNodeServer.make({
+          host: "127.0.0.1",
+          port: 0,
+          services: [...services, GrpcReflection.handlers(services)],
+        });
+        const clients = Layer.mergeAll(
+          GrpcHealth.HealthClient.layer,
+          GrpcReflection.ReflectionClient.layer,
+        ).pipe(
+          Layer.provide(
+            GrpcNodeClient.layerProtocol({
+              baseUrl: `http://127.0.0.1:${port}`,
+            }),
+          ),
+        );
+        return yield* Effect.gen(function* () {
+          const health = yield* GrpcHealth.HealthClient;
+          const reflection = yield* GrpcReflection.ReflectionClient;
+          return {
+            check: yield* health.check({ service: "" }),
+            missing: (yield* Effect.flip(health.check({ service: "nope" })))
+              .code,
+            watched: yield* health
+              .watch({ service: "" })
+              .pipe(Stream.take(1), Stream.runCollect),
+            listed: yield* reflection
+              .serverReflectionInfo(
+                Stream.make({
+                  host: "",
+                  messageRequest: { case: "listServices", value: "" },
+                }),
+              )
+              .pipe(
+                Stream.map((response) => response.messageResponse),
+                Stream.runCollect,
+              ),
+          };
+        }).pipe(Effect.provide(clients));
+      }).pipe(Effect.provide(GrpcHealth.layer), Effect.scoped),
+    );
+
+    expect(result).toEqual({
+      check: { status: "SERVING" },
+      missing: "not_found",
+      watched: [{ status: "SERVING" }],
+      listed: [
+        {
+          case: "listServicesResponse",
+          value: {
+            service: [
+              { name: "grpc.health.v1.Health" },
+              { name: "grpc.reflection.v1.ServerReflection" },
+            ],
+          },
+        },
+      ],
     });
   });
 });

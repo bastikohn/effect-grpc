@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import * as GrpcMetadata from "../src/GrpcMetadata.js";
 import * as GrpcStatusCode from "../src/GrpcStatusCode.js";
 import * as GrpcStatusError from "../src/GrpcStatusError.js";
-import { metadataViolation } from "../src/internal/invoker.js";
+import { metadataViolation } from "../src/internal/callOptions.js";
 
 describe("GrpcStatusCode", () => {
   it("converts to and from Connect codes", () => {

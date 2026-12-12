@@ -2,142 +2,177 @@ import {
   Code,
   ConnectError,
   type ConnectRouter,
+  type ContextKey,
   type HandlerContext,
 } from "@connectrpc/connect";
 import { Cause, Context, Effect, Exit, Option, Scope, Stream } from "effect";
 import * as Tracer from "effect/Tracer";
 
-import type { GrpcServerContext } from "./CodegenSupport.js";
 import * as GrpcMetadata from "./GrpcMetadata.js";
-import type {
-  GrpcMethodEntry,
-  GrpcMethodKind,
-  GrpcMethodRegistry,
-} from "./GrpcMethodRegistry.js";
+import type { GrpcService, Method } from "./GrpcService.js";
 import * as GrpcStatusError from "./GrpcStatusError.js";
-import * as MethodRegistry from "./GrpcMethodRegistry.js";
+import * as Codec from "./internal/codec.js";
 import * as StreamBridge from "./internal/streamBridge.js";
 import * as GrpcTracing from "./internal/tracing.js";
 
-export interface GrpcServerProtocolOptions {
-  readonly registry: GrpcMethodRegistry;
-  readonly handlers?: GrpcHandlers;
+/**
+ * A handler's view of the call it is serving, built fresh per RPC. Metadata
+ * and method identity are snapshots; the signal, remaining time and context
+ * values reflect the live call.
+ */
+export interface CallContext {
+  /** Incoming metadata, normalized (lower-cased keys, `-bin` values decoded). */
+  readonly metadata: GrpcMetadata.GrpcMetadata;
+  /** The method being served: its full name (`pkg.Service/Method`) and kind. */
+  readonly method: Pick<Method, "name" | "kind">;
+  /**
+   * The call's abort signal, for handing to external asynchronous work. It
+   * aborts on client cancellation and deadline expiry — but also when the
+   * call completes normally — so an abort is not by itself a cancellation.
+   * The server already maps aborts to the right status; handlers need not.
+   */
+  readonly signal: AbortSignal;
+  /**
+   * The time left on the incoming deadline, read live on every call:
+   * `undefined` when the call has no deadline, `0` once it has elapsed.
+   * Observation only — the deadline is enforced by the server, not by this
+   * value. Note that `0` here means *exhausted*, while `timeoutMs: 0` on an
+   * outgoing `GrpcClient.CallOptions` means *no deadline*: never forward it
+   * blindly.
+   */
+  readonly remainingTimeoutMs: () => number | undefined;
+  /**
+   * A typed value attached to this call by a server interceptor via
+   * `request.contextValues.set(key, value)`; an unset key yields the key's
+   * declared default. Keys are connect's `createContextKey`, so the same key
+   * module serves interceptors and handlers alike.
+   */
+  readonly getContextValue: <T>(key: ContextKey<T>) => T;
 }
 
 /**
- * The single server-side handler seam: one entry per method tag, covering all
- * four gRPC call shapes. Effect-shaped kinds (unary, client-streaming) return
- * an `Effect`; stream-shaped kinds (server-streaming, bidi-streaming) return a
- * `Stream`. Values are domain values — the protocol owns codecs via the
- * method registry.
+ * The handler of one RPC, shaped by its call kind: effect-shaped kinds
+ * (unary, client-streaming) return an `Effect`, stream-shaped kinds
+ * (server-streaming, bidi-streaming) a `Stream`. Requests and responses are
+ * domain values — the server owns the codecs.
  */
-export interface GrpcUnaryHandler<R = never> {
-  readonly kind: "unary";
-  readonly handler: (
-    request: unknown,
-    context: GrpcServerContext,
-  ) => Effect.Effect<unknown, GrpcStatusError.GrpcStatusError, R>;
-}
+export type Handler<M extends Method, R = never> =
+  M extends Method<"unary", infer I, infer O>
+    ? (
+        request: I,
+        context: CallContext,
+      ) => Effect.Effect<O, GrpcStatusError.GrpcStatusError, R>
+    : M extends Method<"server_streaming", infer I, infer O>
+      ? (
+          request: I,
+          context: CallContext,
+        ) => Stream.Stream<O, GrpcStatusError.GrpcStatusError, R>
+      : M extends Method<"client_streaming", infer I, infer O>
+        ? (
+            requests: Stream.Stream<I, GrpcStatusError.GrpcStatusError>,
+            context: CallContext,
+          ) => Effect.Effect<O, GrpcStatusError.GrpcStatusError, R>
+        : M extends Method<"bidi_streaming", infer I, infer O>
+          ? (
+              requests: Stream.Stream<I, GrpcStatusError.GrpcStatusError>,
+              context: CallContext,
+            ) => Stream.Stream<O, GrpcStatusError.GrpcStatusError, R>
+          : never;
 
-export interface GrpcServerStreamingHandler<R = never> {
-  readonly kind: "server-streaming";
-  readonly handler: (
-    request: unknown,
-    context: GrpcServerContext,
-  ) => Stream.Stream<unknown, GrpcStatusError.GrpcStatusError, R>;
-}
-
-export interface GrpcClientStreamingHandler<R = never> {
-  readonly kind: "client-streaming";
-  readonly handler: (
-    requests: Stream.Stream<unknown, GrpcStatusError.GrpcStatusError>,
-    context: GrpcServerContext,
-  ) => Effect.Effect<unknown, GrpcStatusError.GrpcStatusError, R>;
-}
-
-export interface GrpcBidiStreamingHandler<R = never> {
-  readonly kind: "bidi-streaming";
-  readonly handler: (
-    requests: Stream.Stream<unknown, GrpcStatusError.GrpcStatusError>,
-    context: GrpcServerContext,
-  ) => Stream.Stream<unknown, GrpcStatusError.GrpcStatusError, R>;
-}
-
-export type GrpcHandler<R = never> =
-  | GrpcUnaryHandler<R>
-  | GrpcServerStreamingHandler<R>
-  | GrpcClientStreamingHandler<R>
-  | GrpcBidiStreamingHandler<R>;
-
-export type GrpcHandlers = ReadonlyMap<string, GrpcHandler>;
-
-/**
- * Builds what generated `*Handlers` functions return. Captures the context so
- * handler requirements `R` are resolved where the effect runs; request-local
- * services provided per call (the server span) take precedence over the
- * capture.
- *
- * **Do not provide handler dependencies to this effect.** It completes as soon
- * as it has read the context, so `Effect.provide(handlersEffect(...), deps)`
- * builds `deps` in a scope that closes immediately: a scoped dependency is
- * acquired, released, and only then handed to `serveAll`, and every request
- * then runs against a finalized resource with no error at the seam. Leave `R`
- * unprovided so the requirement propagates through `GrpcNodeServer.serveAll`,
- * and provide it to the whole server program — whose scope is the server's
- * lifetime — instead.
- */
-export const handlersEffect = <R = never>(
-  handlers: Record<string, GrpcHandler<R>>,
-): Effect.Effect<GrpcHandlers, never, R> =>
-  Effect.gen(function* () {
-    const context = yield* Effect.context<R>();
-    return new Map(
-      Object.entries(handlers).map(([tag, handler]) => [
-        tag,
-        bindHandler(handler, context),
-      ]),
-    );
-  });
-
-const bindHandler = <R>(
-  entry: GrpcHandler<R>,
-  context: Context.Context<R>,
-): GrpcHandler => {
-  // The captured context carries the whole ambient build-time context, not
-  // just `R` — merge it *beneath* the per-call context so request-local
-  // services (the server span) stay authoritative over whatever happened to
-  // be in scope where the handlers effect ran.
-  const merge = (callContext: Context.Context<never>) =>
-    Context.merge(context, callContext);
-  // The two `updateContext` overloads have the same shape; which one applies
-  // is decided by whether the kind returns an `Effect` or a `Stream`.
-  const update = (
-    isEffectKind(entry.kind) ? Effect.updateContext : Stream.updateContext
-  ) as (self: unknown, f: typeof merge) => unknown;
-  return {
-    kind: entry.kind,
-    handler: (request: never, serverContext: GrpcServerContext) =>
-      update(entry.handler(request, serverContext), merge),
-  } as GrpcHandler;
+/** A complete implementation of a service: one {@link Handler} per method. */
+export type Implementation<Service extends GrpcService, R = never> = {
+  readonly [Name in keyof Service["methods"]]: Handler<
+    Service["methods"][Name],
+    R
+  >;
 };
 
-/** Whether a call kind is carried by an `Effect` rather than a `Stream`. */
-const isEffectKind = (kind: GrpcMethodKind): boolean =>
-  kind === "unary" || kind === "client-streaming";
-
-export interface GrpcServerProtocolResult {
-  readonly routes: (router: ConnectRouter) => ConnectRouter;
+/**
+ * A service paired with the handlers that implement it — what a server
+ * serves and what `GrpcClient.layerProtocolInMemory` dispatches to. A plain
+ * value: the handlers' requirements `R` are resolved by whoever runs them.
+ */
+export interface Handlers<out R = never> {
+  readonly service: GrpcService;
+  /** Keyed by method name; a method without a handler is `unimplemented`. */
+  readonly implementation: {
+    readonly [name: string]: AnyHandler<R> | undefined;
+  };
 }
 
-export const make = (
-  options: GrpcServerProtocolOptions,
-): Effect.Effect<GrpcServerProtocolResult> =>
+/**
+ * What serving any of `H` requires: the union of their `R`s. Functions that
+ * take several services infer `H` as the union of their types and read the
+ * requirements off it, since a plain `ReadonlyArray<Handlers<R>>` cannot
+ * infer `R` from services whose requirements differ.
+ */
+export type Requirements<H> = H extends Handlers<infer R> ? R : never;
+
+type AnyHandler<R> = (
+  input: never,
+  context: CallContext,
+) =>
+  | Effect.Effect<unknown, GrpcStatusError.GrpcStatusError, R>
+  | Stream.Stream<unknown, GrpcStatusError.GrpcStatusError, R>;
+
+/**
+ * Implements a service. Every method is required and checked against the
+ * service's schemas:
+ *
+ * ```ts
+ * const UserServiceLive = GrpcServer.handlers(UserService, {
+ *   getUser: ({ id }) => Effect.succeed({ user: { id, name: "Ada" } }),
+ *   watchUsers: ({ tenantId }) => userEvents(tenantId),
+ * });
+ * ```
+ */
+export const handlers = <
+  Service extends GrpcService,
+  Impl extends Implementation<Service, any>,
+>(
+  service: Service,
+  implementation: Impl,
+): Handlers<ImplementationRequirements<Impl>> => ({ service, implementation });
+
+/*
+ * `handlers` infers the implementation as a whole and reads `R` off it:
+ * TypeScript cannot infer `R` through `Implementation<Service, R>` while
+ * `Service` is itself being inferred, and would settle on `never`. A generic
+ * point-free handler (`Stream.map(f)`) reads as `unknown`; it passes its
+ * input's (empty) requirements through, so it counts as `never`.
+ */
+type ImplementationRequirements<Impl> = {
+  [Name in keyof Impl]: Impl[Name] extends (
+    ...args: never
+  ) => Effect.Effect<any, any, infer R> | Stream.Stream<any, any, infer R>
+    ? unknown extends R
+      ? never
+      : R
+    : never;
+}[keyof Impl];
+
+/** Whether a call kind is carried by an `Effect` rather than a `Stream`. */
+const isEffectKind = (kind: Method["kind"]): boolean =>
+  kind === "unary" || kind === "client_streaming";
+
+/**
+ * Builds the connect routes serving `services`, for any connect server
+ * adapter; `GrpcNodeServer` wires them into Node's HTTP/2 server. The
+ * handlers run in the context this effect is run in, so provide their
+ * requirements `R` to the program that owns the server.
+ *
+ * Dies when two entries implement the same service: composing services is
+ * construction work, so a violated invariant is a wiring defect, not a typed
+ * failure a caller is expected to recover from.
+ */
+export const toRoutes = <H extends Handlers<any>>(
+  services: ReadonlyArray<H>,
+): Effect.Effect<(router: ConnectRouter) => void, never, Requirements<H>> =>
   Effect.gen(function* () {
-    const context = yield* Effect.context<never>();
+    const context = yield* Effect.context<Requirements<H>>();
     const run = Effect.runPromiseWith(context);
-    const serverRecorder = (entry: GrpcMethodEntry, span: Tracer.Span) =>
-      GrpcTracing.serverCallRecorder({ entry, span, context });
-    const handlers = options.handlers ?? emptyHandlers;
+    const serverRecorder = (method: Method, span: Tracer.Span) =>
+      GrpcTracing.serverCallRecorder({ method, span, context });
 
     /**
      * Execution template for effect-shaped calls (unary, client-streaming):
@@ -150,10 +185,10 @@ export const make = (
      * attributes written after an interrupt-torn span end are lost.
      */
     const handleEffectCall = async (
-      entry: GrpcMethodEntry,
+      method: Method,
       handlerContext: HandlerContext,
       body: (
-        serverContext: GrpcServerContext,
+        callContext: CallContext,
       ) => Effect.Effect<unknown, GrpcStatusError.GrpcStatusError>,
     ): Promise<unknown> => {
       const headers = Array.from(handlerContext.requestHeader.entries());
@@ -163,10 +198,10 @@ export const make = (
         outcome = await run(
           Effect.gen(function* () {
             const span = yield* Effect.currentSpan.pipe(Effect.orDie);
-            const recordStatus = serverRecorder(entry, span);
+            const recordStatus = serverRecorder(method, span);
             record = recordStatus;
             const result = yield* Effect.raceFirst(
-              body(makeServerContext(entry, handlerContext)),
+              body(makeCallContext(method, handlerContext)),
               abortFailure(handlerContext.signal),
             ).pipe(Effect.exit);
             if (result._tag === "Failure") {
@@ -186,9 +221,9 @@ export const make = (
             } satisfies ServerCallOutcome;
           }).pipe(
             Effect.withSpan(
-              GrpcTracing.spanName(entry),
+              method.name,
               GrpcTracing.serverSpanOptions(
-                entry,
+                method,
                 GrpcTracing.externalSpanFromHeaders(headers),
               ),
             ),
@@ -216,24 +251,24 @@ export const make = (
      * handler fiber is interrupted when the client goes away.
      */
     const handleStreamCall = async function* (
-      entry: GrpcMethodEntry,
+      method: Method,
       handlerContext: HandlerContext,
       body: (
-        serverContext: GrpcServerContext,
+        callContext: CallContext,
       ) => Stream.Stream<unknown, GrpcStatusError.GrpcStatusError>,
     ): AsyncIterable<unknown> {
       const headers = Array.from(handlerContext.requestHeader.entries());
       const spanScope = await run(Scope.make());
       const span = await run(
         Effect.makeSpanScoped(
-          GrpcTracing.spanName(entry),
+          method.name,
           GrpcTracing.serverSpanOptions(
-            entry,
+            method,
             GrpcTracing.externalSpanFromHeaders(headers),
           ),
         ).pipe(Scope.provide(spanScope)),
       );
-      const recordStatus = serverRecorder(entry, span);
+      const recordStatus = serverRecorder(method, span);
       let spanExit: Exit.Exit<void, GrpcStatusError.GrpcStatusError> =
         Exit.void;
       let completed = false;
@@ -242,7 +277,7 @@ export const make = (
       // stream's cause channel, where the pump normalizes it (-> INTERNAL)
       // and the `finally` below still closes the span scope.
       const responses = Stream.suspend(() =>
-        body(makeServerContext(entry, handlerContext)),
+        body(makeCallContext(method, handlerContext)),
       );
       // The pump spawns the handler fiber with this context, so the scoped
       // span parents the handler's spans.
@@ -313,63 +348,52 @@ export const make = (
     // message or the decoded request stream.
 
     const effectImplementation =
-      (entry: GrpcMethodEntry, handler: GrpcHandler) =>
+      (method: Method, handler: EffectHandler) =>
       (request: unknown, handlerContext: HandlerContext) =>
-        handleEffectCall(entry, handlerContext, (serverContext) =>
-          handlerInput(entry, request, handlerContext.signal).pipe(
-            Effect.flatMap((input) =>
-              (handler.handler as EffectHandler)(input, serverContext),
-            ),
-            Effect.flatMap((value) =>
-              MethodRegistry.encodeResponse(entry, value),
-            ),
+        handleEffectCall(method, handlerContext, (callContext) =>
+          handlerInput(method, request, handlerContext.signal).pipe(
+            Effect.flatMap((input) => handler(input, callContext)),
+            Effect.flatMap((value) => Codec.encodeOutput(method, value)),
           ),
         );
 
     const streamImplementation =
-      (entry: GrpcMethodEntry, handler: GrpcHandler) =>
+      (method: Method, handler: StreamHandler) =>
       (request: unknown, handlerContext: HandlerContext) =>
-        handleStreamCall(entry, handlerContext, (serverContext) =>
+        handleStreamCall(method, handlerContext, (callContext) =>
           Stream.unwrap(
-            handlerInput(entry, request, handlerContext.signal).pipe(
-              Effect.map((input) =>
-                (handler.handler as StreamHandler)(input, serverContext),
-              ),
+            handlerInput(method, request, handlerContext.signal).pipe(
+              Effect.map((input) => handler(input, callContext)),
             ),
           ).pipe(
-            Stream.mapEffect((value) =>
-              MethodRegistry.encodeResponse(entry, value),
-            ),
+            Stream.mapEffect((value) => Codec.encodeOutput(method, value)),
           ),
         );
 
-    const methodImplementation = (entry: GrpcMethodEntry) => {
-      const handler = handlers.get(entry.tag);
-      if (!handler || handler.kind !== entry.kind) {
-        return missingImplementation(entry);
+    const served = new Set<string>();
+    for (const { service } of services) {
+      if (served.has(service.desc.typeName)) {
+        throw new Error(`Duplicate gRPC service: ${service.desc.typeName}`);
       }
-      return isEffectKind(handler.kind)
-        ? effectImplementation(entry, handler)
-        : streamImplementation(entry, handler);
-    };
+      served.add(service.desc.typeName);
+    }
 
-    const routes = (router: ConnectRouter) => {
-      for (const [service, entries] of MethodRegistry.groupByService(
-        options.registry,
-      )) {
-        const implementation: Record<string, unknown> = {};
-        for (const entry of entries) {
-          implementation[entry.localName] = methodImplementation(entry);
+    return (router) => {
+      for (const { service, implementation } of services) {
+        // A method left out is answered by connect itself, as `unimplemented`.
+        const methods: Record<string, unknown> = {};
+        for (const [name, method] of Object.entries(service.methods)) {
+          const handler = implementation[name];
+          if (handler === undefined) continue;
+          // The cast re-attaches the `R` the run context already provides.
+          methods[name] = isEffectKind(method.kind)
+            ? effectImplementation(method, handler as EffectHandler)
+            : streamImplementation(method, handler as StreamHandler);
         }
-        router.service(service as never, implementation as never);
+        router.service(service.desc, methods as never);
       }
-      return router;
     };
-
-    return { routes };
   });
-
-const emptyHandlers: GrpcHandlers = new Map();
 
 /**
  * The handler's view of one call, built per RPC from connect's context (the
@@ -377,12 +401,12 @@ const emptyHandlers: GrpcHandlers = new Map();
  * snapshots; the signal is connect's own, and the remaining time and typed
  * values are read from the call at the moment a handler asks.
  */
-const makeServerContext = (
-  entry: GrpcMethodEntry,
+const makeCallContext = (
+  method: Method,
   handlerContext: HandlerContext,
-): GrpcServerContext => ({
+): CallContext => ({
   metadata: GrpcMetadata.fromHeaders(handlerContext.requestHeader),
-  method: { tag: entry.tag, kind: entry.kind },
+  method: { name: method.name, kind: method.kind },
   signal: handlerContext.signal,
   remainingTimeoutMs: () => {
     const remaining = handlerContext.timeoutMs();
@@ -402,12 +426,12 @@ type ServerCallOutcome =
 
 type EffectHandler = (
   input: unknown,
-  context: GrpcServerContext,
+  context: CallContext,
 ) => Effect.Effect<unknown, GrpcStatusError.GrpcStatusError>;
 
 type StreamHandler = (
   input: unknown,
-  context: GrpcServerContext,
+  context: CallContext,
 ) => Stream.Stream<unknown, GrpcStatusError.GrpcStatusError>;
 
 /**
@@ -415,18 +439,18 @@ type StreamHandler = (
  * request, stream-request kinds the decoded request stream.
  */
 const handlerInput = (
-  entry: GrpcMethodEntry,
+  method: Method,
   request: unknown,
   signal: AbortSignal,
 ): Effect.Effect<unknown, GrpcStatusError.GrpcStatusError> =>
-  entry.kind === "unary" || entry.kind === "server-streaming"
-    ? MethodRegistry.decodeRequest(entry, request)
+  method.kind === "unary" || method.kind === "server_streaming"
+    ? Codec.decodeInput(method, request)
     : Effect.succeed(
-        decodedRequestStream(entry, request as AsyncIterable<unknown>, signal),
+        decodedRequestStream(method, request as AsyncIterable<unknown>, signal),
       );
 
 const decodedRequestStream = (
-  entry: GrpcMethodEntry,
+  method: Method,
   requests: AsyncIterable<unknown>,
   signal: AbortSignal,
 ): Stream.Stream<unknown, GrpcStatusError.GrpcStatusError> =>
@@ -435,9 +459,7 @@ const decodedRequestStream = (
     signal,
     onError: (cause) => GrpcStatusError.fromConnectError(cause),
     onCancelled: () => abortError(signal),
-  }).pipe(
-    Stream.mapEffect((message) => MethodRegistry.decodeRequest(entry, message)),
-  );
+  }).pipe(Stream.mapEffect((message) => Codec.decodeInput(method, message)));
 
 /**
  * The gRPC status for an aborted connect signal. connect-node enforces the
@@ -507,17 +529,3 @@ const rejectionError = (
     : signal.aborted
       ? abortError(signal, cause)
       : GrpcStatusError.internal("RPC handler defect", cause);
-
-const missingImplementation = (entry: GrpcMethodEntry) => {
-  const error = () =>
-    GrpcStatusError.toConnectError(
-      GrpcStatusError.unimplemented(`Missing handler for ${entry.tag}`),
-    );
-  return entry.kind === "unary" || entry.kind === "client-streaming"
-    ? () => Promise.reject(error())
-    : (): AsyncIterable<unknown> => ({
-        [Symbol.asyncIterator]: () => ({
-          next: () => Promise.reject(error()),
-        }),
-      });
-};

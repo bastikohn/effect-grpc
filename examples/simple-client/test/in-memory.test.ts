@@ -1,38 +1,21 @@
 import { Effect, Layer, Result, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
-import { GrpcInvoker, GrpcStatusError } from "@effect-grpc/effect-grpc";
-import {
-  UserServiceClient,
-  UserServiceClientLayer,
-} from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
-import {
-  FeatureShowcaseServiceClient,
-  FeatureShowcaseServiceClientLayer,
-} from "@effect-grpc/simple-proto/generated/features/v1/showcase_effect_grpc";
+import { GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { UserServiceClient } from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
+import { FeatureShowcaseServiceClient } from "@effect-grpc/simple-proto/generated/features/v1/showcase_effect_grpc";
 
-// The payoff of the invoker migration: generated clients depend on the
-// `GrpcInvoker` seam alone, so they can be exercised end-to-end against the
-// in-memory adapter — no sockets, protobuf descriptors, or HTTP/2. Handlers
-// receive and return domain values. `UserService` supplies the unary and
-// server-streaming shapes; `FeatureShowcaseService` the client- and
-// bidi-streaming shapes, covering all four cardinalities.
-const handlers: GrpcInvoker.GrpcInMemoryHandlers = {
-  "demo.v1.UserService/GetUser": {
-    kind: "unary",
-    handler: (request) =>
-      Effect.succeed({
-        user: {
-          id: (request as { readonly id: string }).id,
-          name: "In-Memory User",
-        },
-      }),
-  },
-  "demo.v1.UserService/WatchUsers": {
-    kind: "server-streaming",
-    handler: (request) => {
-      const tenantId = (request as { readonly tenantId: string }).tenantId;
-      return Stream.make(
+// Generated clients depend on `GrpcClient.Protocol` alone, so `layerTest`
+// runs them end to end against in-process handlers — no sockets, protobuf
+// messages, or HTTP/2 — that take and return domain values. `UserService`
+// supplies the unary and server-streaming shapes; `FeatureShowcaseService`
+// the client- and bidi-streaming ones, covering all four cardinalities.
+const clientLayer = Layer.mergeAll(
+  UserServiceClient.layerTest({
+    getUser: ({ id }) =>
+      Effect.succeed({ user: { id, name: "In-Memory User" } }),
+    watchUsers: ({ tenantId }) =>
+      Stream.make(
         {
           id: tenantId,
           name: "In-Memory User",
@@ -45,40 +28,25 @@ const handlers: GrpcInvoker.GrpcInMemoryHandlers = {
           action: "updated",
           sequence: 2,
         },
-      );
-    },
-  },
-  "features.v1.FeatureShowcaseService/UploadNotes": {
-    kind: "client-streaming",
-    handler: (requests) =>
+      ),
+  }),
+  FeatureShowcaseServiceClient.layerTest({
+    uploadNotes: (requests) =>
       Stream.runCollect(requests).pipe(
         Effect.map((notes) => ({
           count: notes.length,
-          joined: notes
-            .map((note) => (note as { readonly text: string }).text)
-            .join(","),
+          joined: notes.map((note) => note.text).join(","),
         })),
       ),
-  },
-  "features.v1.FeatureShowcaseService/Chat": {
-    kind: "bidi-streaming",
-    handler: (requests) =>
-      Stream.map(requests, (message) => {
-        const chat = message as {
-          readonly text: string;
-          readonly sequence: number;
-        };
-        return { text: `echo:${chat.text}`, sequence: chat.sequence + 1 };
-      }),
-  },
-};
+    chat: (requests) =>
+      Stream.map(requests, ({ text, sequence }) => ({
+        text: `echo:${text}`,
+        sequence: sequence + 1,
+      })),
+  }),
+);
 
-const clientLayer = Layer.mergeAll(
-  UserServiceClientLayer,
-  FeatureShowcaseServiceClientLayer,
-).pipe(Layer.provide(GrpcInvoker.layerInMemory(handlers)));
-
-describe("generated clients over GrpcInvoker.layerInMemory", () => {
+describe("generated clients over layerTest", () => {
   it("round-trips all four call shapes", async () => {
     // One test, four independent shapes. `mode: "result"` runs every effect
     // regardless of the others' outcomes and collects each one as a `Result`
@@ -142,32 +110,19 @@ describe("generated clients over GrpcInvoker.layerInMemory", () => {
     ]);
   });
 
-  it("surfaces a handler failure through the generated client's narrowed error channel", async () => {
-    // A handler that fails with a `GrpcStatusError`; the failure must reach the
-    // caller through the generated client's `<Service>ClientError` channel,
-    // which is now narrowed to `GrpcStatusError` alone.
-    const failingHandlers: GrpcInvoker.GrpcInMemoryHandlers = {
-      "demo.v1.UserService/GetUser": {
-        kind: "unary",
-        handler: (request) =>
-          Effect.fail(
-            GrpcStatusError.notFound(
-              `no such user: ${(request as { readonly id: string }).id}`,
-            ),
-          ),
-      },
-    };
-    const failingLayer = UserServiceClientLayer.pipe(
-      Layer.provide(GrpcInvoker.layerInMemory(failingHandlers)),
-    );
-
+  it("surfaces a handler failure through the client's error channel", async () => {
     const error = await Effect.runPromise(
       Effect.gen(function* () {
         const client = yield* UserServiceClient;
-        // The error channel here is `UserServiceClientError`
-        // (= `GrpcStatusError`); `Effect.flip` moves it into the success slot.
         return yield* Effect.flip(client.getUser({ id: "404" }));
-      }).pipe(Effect.provide(failingLayer)),
+      }).pipe(
+        Effect.provide(
+          UserServiceClient.layerTest({
+            getUser: ({ id }) =>
+              Effect.fail(GrpcStatusError.notFound(`no such user: ${id}`)),
+          }),
+        ),
+      ),
     );
 
     expect(error._tag).toBe("GrpcStatusError");

@@ -1,15 +1,17 @@
-import type { DescExtension, DescFile, DescMessage } from "@bufbuild/protobuf";
+import type {
+  DescExtension,
+  DescFile,
+  DescMessage,
+  DescService,
+} from "@bufbuild/protobuf";
 import { toBinary } from "@bufbuild/protobuf";
 import { FileDescriptorProtoSchema } from "@bufbuild/protobuf/wkt";
 import { Code } from "@connectrpc/connect";
-import { Context, Effect, Layer, Schema, Stream } from "effect";
+import { Context, Layer, Schema, Stream } from "effect";
 
-import type * as CodegenSupport from "./CodegenSupport.js";
-import * as GrpcInvoker from "./GrpcInvoker.js";
-import type * as GrpcMethodRegistry from "./GrpcMethodRegistry.js";
-import type { ServeAllService } from "./GrpcNodeServer.js";
-import * as GrpcServerProtocol from "./GrpcServerProtocol.js";
-import type * as GrpcStatusError from "./GrpcStatusError.js";
+import * as GrpcClient from "./GrpcClient.js";
+import * as GrpcServer from "./GrpcServer.js";
+import * as GrpcService from "./GrpcService.js";
 import * as ReflectionPb from "./internal/reflectionPb.js";
 
 /**
@@ -17,16 +19,16 @@ import * as ReflectionPb from "./internal/reflectionPb.js";
  * (`grpc.reflection.v1.ServerReflection`), see
  * https://github.com/grpc/grpc/blob/master/doc/server-reflection.md.
  *
- * {@link service} answers reflection queries from the descriptors the
- * generated registries already carry, so tools like `grpcurl`, `grpcui`, and
+ * {@link handlers} answers reflection queries from the descriptors the
+ * served services already carry, so tools like `grpcurl`, `grpcui`, and
  * Postman work against the server without local `.proto` files. Pass it the
- * same services you pass to `GrpcNodeServer.serveAll`:
+ * services the server serves:
  *
  * ```ts
- * const services = [userService, GrpcHealth.service] as const;
- * GrpcNodeServer.serveAll({
+ * const services = [UserServiceLive, GrpcHealth.handlers];
+ * GrpcNodeServer.layer({
  *   host, port,
- *   services: [...services, GrpcReflection.service(services)],
+ *   services: [...services, GrpcReflection.handlers(services)],
  * })
  * ```
  */
@@ -35,107 +37,96 @@ import * as ReflectionPb from "./internal/reflectionPb.js";
  * `grpc.reflection.v1.ServerReflectionRequest`. The `message_request` oneof
  * uses the `{case, value}` representation the generator emits.
  */
-export const ServerReflectionRequestSchema = Schema.Struct({
-  host: Schema.String,
-  messageRequest: Schema.Union([
-    Schema.Struct({
-      case: Schema.Literal("fileByFilename"),
-      value: Schema.String,
-    }),
-    Schema.Struct({
-      case: Schema.Literal("fileContainingSymbol"),
-      value: Schema.String,
-    }),
-    Schema.Struct({
-      case: Schema.Literal("fileContainingExtension"),
-      value: Schema.Struct({
-        containingType: Schema.String,
-        extensionNumber: Schema.Number,
+export class ServerReflectionRequest extends Schema.Opaque<ServerReflectionRequest>()(
+  Schema.Struct({
+    host: Schema.String,
+    messageRequest: Schema.Union([
+      Schema.Struct({
+        case: Schema.Literal("fileByFilename"),
+        value: Schema.String,
       }),
-    }),
-    Schema.Struct({
-      case: Schema.Literal("allExtensionNumbersOfType"),
-      value: Schema.String,
-    }),
-    Schema.Struct({
-      case: Schema.Literal("listServices"),
-      value: Schema.String,
-    }),
-    Schema.Struct({
-      case: Schema.Undefined,
-      value: Schema.optional(Schema.Undefined),
-    }),
-  ]),
-});
-export type ServerReflectionRequest = Schema.Schema.Type<
-  typeof ServerReflectionRequestSchema
->;
+      Schema.Struct({
+        case: Schema.Literal("fileContainingSymbol"),
+        value: Schema.String,
+      }),
+      Schema.Struct({
+        case: Schema.Literal("fileContainingExtension"),
+        value: Schema.Struct({
+          containingType: Schema.String,
+          extensionNumber: Schema.Number,
+        }),
+      }),
+      Schema.Struct({
+        case: Schema.Literal("allExtensionNumbersOfType"),
+        value: Schema.String,
+      }),
+      Schema.Struct({
+        case: Schema.Literal("listServices"),
+        value: Schema.String,
+      }),
+      Schema.Struct({
+        case: Schema.Undefined,
+        value: Schema.optional(Schema.Undefined),
+      }),
+    ]),
+  }),
+) {}
 
 /**
  * `grpc.reflection.v1.ServerReflectionResponse`. Each `fileDescriptorProto`
  * is a serialized `google.protobuf.FileDescriptorProto`: the requested file
  * first, followed by its transitive imports.
  */
-export const ServerReflectionResponseSchema = Schema.Struct({
-  validHost: Schema.String,
-  originalRequest: Schema.optional(ServerReflectionRequestSchema),
-  messageResponse: Schema.Union([
-    Schema.Struct({
-      case: Schema.Literal("fileDescriptorResponse"),
-      value: Schema.Struct({
-        fileDescriptorProto: Schema.Array(Schema.Uint8Array),
+export class ServerReflectionResponse extends Schema.Opaque<ServerReflectionResponse>()(
+  Schema.Struct({
+    validHost: Schema.String,
+    originalRequest: Schema.optional(ServerReflectionRequest),
+    messageResponse: Schema.Union([
+      Schema.Struct({
+        case: Schema.Literal("fileDescriptorResponse"),
+        value: Schema.Struct({
+          fileDescriptorProto: Schema.Array(Schema.Uint8Array),
+        }),
       }),
-    }),
-    Schema.Struct({
-      case: Schema.Literal("allExtensionNumbersResponse"),
-      value: Schema.Struct({
-        baseTypeName: Schema.String,
-        extensionNumber: Schema.Array(Schema.Number),
+      Schema.Struct({
+        case: Schema.Literal("allExtensionNumbersResponse"),
+        value: Schema.Struct({
+          baseTypeName: Schema.String,
+          extensionNumber: Schema.Array(Schema.Number),
+        }),
       }),
-    }),
-    Schema.Struct({
-      case: Schema.Literal("listServicesResponse"),
-      value: Schema.Struct({
-        service: Schema.Array(Schema.Struct({ name: Schema.String })),
+      Schema.Struct({
+        case: Schema.Literal("listServicesResponse"),
+        value: Schema.Struct({
+          service: Schema.Array(Schema.Struct({ name: Schema.String })),
+        }),
       }),
-    }),
-    /** In-band error carrying `grpc::StatusCode` values (e.g. 5 = NOT_FOUND). */
-    Schema.Struct({
-      case: Schema.Literal("errorResponse"),
-      value: Schema.Struct({
-        errorCode: Schema.Number,
-        errorMessage: Schema.String,
+      /** In-band error carrying `grpc::StatusCode` values (e.g. 5 = NOT_FOUND). */
+      Schema.Struct({
+        case: Schema.Literal("errorResponse"),
+        value: Schema.Struct({
+          errorCode: Schema.Number,
+          errorMessage: Schema.String,
+        }),
       }),
-    }),
-    Schema.Struct({
-      case: Schema.Undefined,
-      value: Schema.optional(Schema.Undefined),
-    }),
-  ]),
-});
-export type ServerReflectionResponse = Schema.Schema.Type<
-  typeof ServerReflectionResponseSchema
->;
+      Schema.Struct({
+        case: Schema.Undefined,
+        value: Schema.optional(Schema.Undefined),
+      }),
+    ]),
+  }),
+) {}
 
-export const ReflectionV1Tag =
-  "grpc.reflection.v1.ServerReflection/ServerReflectionInfo";
-
-export const ReflectionGrpcRegistry = new Map<
-  string,
-  GrpcMethodRegistry.GrpcMethodEntry
->([
-  [
-    ReflectionV1Tag,
-    {
-      kind: "bidi-streaming",
-      tag: ReflectionV1Tag,
-      service: ReflectionPb.ServerReflectionV1,
-      localName: "serverReflectionInfo",
-      payloadSchema: ServerReflectionRequestSchema,
-      successSchema: ServerReflectionResponseSchema,
+/** The `grpc.reflection.v1.ServerReflection` service. */
+export const ServerReflection = GrpcService.make(
+  ReflectionPb.ServerReflectionV1,
+  {
+    serverReflectionInfo: {
+      input: ServerReflectionRequest,
+      output: ServerReflectionResponse,
     },
-  ],
-]);
+  },
+);
 
 /**
  * Serialized `FileDescriptorProto`s of one file: the file itself first,
@@ -144,9 +135,9 @@ export const ReflectionGrpcRegistry = new Map<
 type FileClosure = ReadonlyArray<Uint8Array>;
 
 /**
- * Prebuilt lookup tables answering every reflection query, derived from the
- * descriptors carried by the method registries. Build one with
- * {@link makeIndex}; {@link service} does so automatically.
+ * Prebuilt lookup tables answering every reflection query, derived from
+ * service descriptors. Build one with {@link makeIndex}; {@link handlers}
+ * does so automatically.
  */
 export interface ReflectionIndex {
   readonly serviceNames: ReadonlyArray<string>;
@@ -162,14 +153,12 @@ export interface ReflectionIndex {
 const fileName = (file: DescFile): string => file.proto.name ?? "";
 
 /**
- * Builds a {@link ReflectionIndex} from method registries. Walks every
- * registered service's file and its transitive imports, indexing files by
+ * Builds a {@link ReflectionIndex} from service descriptors. Walks every
+ * service's file and its transitive imports, indexing files by
  * name, declared symbols (services, methods, messages, enums, extensions),
  * and extension declarations.
  */
-export const makeIndex = (
-  registries: Iterable<GrpcMethodRegistry.GrpcMethodRegistry>,
-): ReflectionIndex => {
+export const makeIndex = (services: Iterable<DescService>): ReflectionIndex => {
   const files = new Map<string, DescFile>();
   const serviceNames = new Set<string>();
   const visitFile = (file: DescFile) => {
@@ -177,11 +166,9 @@ export const makeIndex = (
     files.set(fileName(file), file);
     for (const dependency of file.dependencies) visitFile(dependency);
   };
-  for (const registry of registries) {
-    for (const entry of registry.values()) {
-      serviceNames.add(entry.service.typeName);
-      visitFile(entry.service.file);
-    }
+  for (const service of services) {
+    serviceNames.add(service.typeName);
+    visitFile(service.file);
   }
 
   const serialized = new Map<string, Uint8Array>();
@@ -349,69 +336,34 @@ export const respond = (
 };
 
 /**
- * Ready-made entry for `GrpcNodeServer.serveAll`: registers the
- * `grpc.reflection.v1.ServerReflection` service answering from the descriptors
- * of `services` — pass the same array you pass to `serveAll`. The reflection
- * service describes itself, so it does not need to appear in its own input.
+ * Serves `grpc.reflection.v1.ServerReflection`, answering from the
+ * descriptors of `services` — pass the services the server serves. The
+ * reflection service describes itself, so it does not need to appear in its
+ * own input.
  */
-export const service = (
-  services: ReadonlyArray<ServeAllService<any>>,
-): ServeAllService => {
+export const handlers = (
+  services: ReadonlyArray<Pick<GrpcServer.Handlers<any>, "service">>,
+): GrpcServer.Handlers => {
   const index = makeIndex([
-    ...services.map((entry) => entry.registry),
-    ReflectionGrpcRegistry,
+    ...services.map(({ service }) => service.desc),
+    ServerReflection.desc,
   ]);
-  const handler = (
-    requests: Stream.Stream<unknown, GrpcStatusError.GrpcStatusError>,
-  ) =>
-    Stream.map(requests, (request) =>
-      respond(index, request as ServerReflectionRequest),
-    );
-  return {
-    registry: ReflectionGrpcRegistry,
-    handlers: GrpcServerProtocol.handlersEffect({
-      [ReflectionV1Tag]: { kind: "bidi-streaming", handler },
-    }),
-  };
+  return GrpcServer.handlers(ServerReflection, {
+    serverReflectionInfo: Stream.map((request) => respond(index, request)),
+  });
 };
 
-export type ReflectionClientError = GrpcStatusError.GrpcStatusError;
-
-/**
- * Client for the `grpc.reflection.v1.ServerReflection` service of a remote
- * server, shaped like the clients emitted by `protoc-gen-effect-grpc`.
- */
-export interface ReflectionClientService {
-  readonly serverReflectionInfo: <E>(
-    requests: Stream.Stream<ServerReflectionRequest, E>,
-    options?: CodegenSupport.GrpcCallOptions,
-  ) => Stream.Stream<ServerReflectionResponse, ReflectionClientError | E>;
-}
-
-const makeReflectionClient = Effect.gen(function* () {
-  const invoker = yield* GrpcInvoker.GrpcInvoker;
-  return {
-    serverReflectionInfo: ((requests, options) =>
-      invoker.bidiStream(
-        ReflectionV1Tag,
-        requests,
-        options,
-      )) as ReflectionClientService["serverReflectionInfo"],
-  } satisfies ReflectionClientService;
-});
-
+/** Client for the `grpc.reflection.v1.ServerReflection` service of a remote server. */
 export class ReflectionClient extends Context.Service<
   ReflectionClient,
-  ReflectionClientService
->()("grpc.reflection.v1.ServerReflection/ReflectionClient", {
-  make: makeReflectionClient,
-}) {}
-
-/**
- * Provides {@link ReflectionClient}. Include {@link ReflectionGrpcRegistry}
- * in the registry passed to `GrpcClientProtocol.layer`.
- */
-export const ReflectionClientLayer = Layer.effect(
-  ReflectionClient,
-  ReflectionClient.make,
-);
+  GrpcClient.Client<typeof ServerReflection>
+>()("grpc.reflection.v1.ServerReflection/Client") {
+  static readonly layer = Layer.effect(
+    ReflectionClient,
+    GrpcClient.make(ServerReflection),
+  );
+  static readonly layerTest = GrpcClient.layerTest(
+    ReflectionClient,
+    ServerReflection,
+  );
+}

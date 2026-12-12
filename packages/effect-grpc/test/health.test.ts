@@ -1,13 +1,11 @@
-import type { HandlerContext } from "@connectrpc/connect";
 import { Effect, Schema, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
 import * as GrpcHealth from "../src/GrpcHealth.js";
-import * as GrpcServerProtocol from "../src/GrpcServerProtocol.js";
-import * as HealthPb from "../src/internal/healthPb.js";
 import {
-  captureImplementation,
   handlerContext,
+  serverMethods,
+  settle,
 } from "./support/serverHarness.js";
 
 describe("GrpcHealth service", () => {
@@ -46,32 +44,21 @@ describe("GrpcHealth service", () => {
     expect(result.watched).toEqual(["SERVICE_UNKNOWN"]);
   });
 
-  // The one thing the wire tests cannot see: `health-e2e.test.ts` asserts the
-  // status *name* on both ends, so a consistently wrong pair of converters
-  // would still round trip. This pins the encoded value itself.
+  // The one thing the wire tests cannot see: they assert the status *name*
+  // on both ends, so a consistently wrong pair of converters would still
+  // round trip. This pins the encoded value itself.
   it("puts the domain status name on the wire as its numeric enum value", async () => {
     const response = await Effect.runPromise(
-      Effect.gen(function* () {
-        const health = yield* GrpcHealth.make;
-        const { routes } = yield* GrpcServerProtocol.make({
-          registry: GrpcHealth.HealthGrpcRegistry,
-          handlers: yield* GrpcHealth.HealthHandlers.pipe(
-            Effect.provideService(GrpcHealth.GrpcHealth, health),
-          ),
-        });
-        const check = captureImplementation(routes)["check"] as (
-          request: unknown,
-          context: HandlerContext,
-        ) => Promise<unknown>;
-
-        return yield* Effect.promise(() =>
-          check({ service: "" }, handlerContext()),
-        );
-      }),
+      serverMethods(GrpcHealth.handlers).pipe(
+        Effect.flatMap(({ check }) =>
+          settle(check!({ service: "" }, handlerContext())),
+        ),
+        Effect.provide(GrpcHealth.layer),
+      ),
     );
 
     // `HealthCheckResponse.ServingStatus.SERVING` is 1.
-    expect(response).toEqual({ status: 1 });
+    expect(response).toEqual({ values: [{ status: 1 }] });
   });
 
   // The wire value of a status is its position in a single array read by both
@@ -79,10 +66,8 @@ describe("GrpcHealth service", () => {
   // canonical numbering lives in the vendored descriptor; cross-check it there
   // rather than restating it as a second literal list.
   it("agrees with the descriptor on every serving status number", () => {
-    const entry = GrpcHealth.HealthGrpcRegistry.get(
-      "grpc.health.v1.Health/Check",
-    )!;
-    const servingStatus = HealthPb.Health.file.messages
+    const { output } = GrpcHealth.Health.methods.check;
+    const servingStatus = GrpcHealth.Health.desc.file.messages
       .find((message) => message.name === "HealthCheckResponse")!
       .nestedEnums.find((nested) => nested.name === "ServingStatus")!;
 
@@ -90,12 +75,8 @@ describe("GrpcHealth service", () => {
     expect(
       servingStatus.values.map((value) => ({
         name: value.name,
-        encoded: Schema.encodeUnknownSync(entry.successSchema)({
-          status: value.name,
-        }),
-        decoded: Schema.decodeUnknownSync(entry.successSchema)({
-          status: value.number,
-        }),
+        encoded: Schema.encodeUnknownSync(output)({ status: value.name }),
+        decoded: Schema.decodeUnknownSync(output)({ status: value.number }),
       })),
     ).toEqual(
       servingStatus.values.map((value) => ({

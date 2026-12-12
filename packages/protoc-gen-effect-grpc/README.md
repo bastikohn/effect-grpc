@@ -5,14 +5,48 @@
 
 Build-time protobuf generator for
 [`effect-grpc`](https://github.com/bastikohn/effect-grpc). It emits one
-`*_effect_grpc.ts` file beside protobuf-es output, containing typed
-[Effect](https://effect.website) clients, server handlers, and
-registries for the runtime package
-[`@effect-grpc/effect-grpc`](https://www.npmjs.com/package/@effect-grpc/effect-grpc).
+`*_effect_grpc.ts` file beside protobuf-es output, holding for the runtime
+package [`@effect-grpc/effect-grpc`](https://www.npmjs.com/package/@effect-grpc/effect-grpc):
 
-All four gRPC method kinds are generated. Clients invoke every kind through
-the `GrpcInvoker` seam; server handlers for every kind are published into the
-unified `GrpcServerProtocol.GrpcHandlers` map.
+- one [Effect](https://effect.website) `Schema` per message and enum, named
+  like it and sharing its name with its type (messages are opaque structs, so
+  signatures and hovers read `GetUserRequest`, while plain object literals
+  still fit);
+- one `GrpcService.make(...)` definition per service, pairing the protobuf-es
+  descriptor with those schemas;
+- one client per service (`<Service>Client`), a `Context.Service` with
+  `layer` and `layerTest`.
+
+```ts
+export class GetUserRequest extends Schema.Opaque<GetUserRequest>()(
+  Schema.Struct({
+    id: Schema.String,
+  }),
+) {}
+
+export const UserService = GrpcService.make(UserServicePb, {
+  getUser: { input: GetUserRequest, output: GetUserResponse },
+  watchUsers: { input: WatchUsersRequest, output: UserEvent },
+});
+
+export class UserServiceClient extends Context.Service<
+  UserServiceClient,
+  GrpcClient.Client<typeof UserService>
+>()("demo.v1.UserService/Client") {
+  static readonly layer = Layer.effect(
+    UserServiceClient,
+    GrpcClient.make(UserService),
+  );
+  static readonly layerTest = GrpcClient.layerTest(
+    UserServiceClient,
+    UserService,
+  );
+}
+```
+
+No server code is generated: implement a service with
+`GrpcServer.handlers(UserService, { ... })`. All four gRPC method kinds are
+supported; the call kind of each method comes from the descriptor.
 
 ## Install
 

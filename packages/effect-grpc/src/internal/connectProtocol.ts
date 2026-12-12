@@ -1,84 +1,58 @@
-import { createClient, type CallOptions } from "@connectrpc/connect";
+import type { DescService } from "@bufbuild/protobuf";
+import {
+  createClient,
+  type CallOptions as ConnectCallOptions,
+  type Transport,
+} from "@connectrpc/connect";
 import { Effect, Scope, Stream } from "effect";
 import type * as Tracer from "effect/Tracer";
 
-import type { GrpcCallOptions } from "../CodegenSupport.js";
-import type {
-  GrpcConnectInvokerOptions,
-  GrpcInvokerService,
-} from "../GrpcInvoker.js";
+import type { CallOptions, ProtocolService } from "../GrpcClient.js";
 import * as GrpcMetadata from "../GrpcMetadata.js";
-import * as MethodRegistry from "../GrpcMethodRegistry.js";
-import type { GrpcMethodEntry } from "../GrpcMethodRegistry.js";
+import type { Method } from "../GrpcService.js";
 import type { GrpcStatusCode } from "../GrpcStatusCode.js";
 import * as GrpcStatusError from "../GrpcStatusError.js";
-import { callTimeoutMs, unknownTag, validateCallMetadata } from "./invoker.js";
+import { callTimeoutMs, validateCallMetadata } from "./callOptions.js";
+import * as Codec from "./codec.js";
 import * as StreamBridge from "./streamBridge.js";
 import * as GrpcTracing from "./tracing.js";
 
 /**
- * Production {@link GrpcInvokerService}: resolves the native connect client
+ * The connect {@link ProtocolService}: resolves the native connect client
  * method, translates normalized call options, delegates stream mechanics to
  * `streamBridge`, and maps connect failures to gRPC status. Tracing records
  * one semantic call outcome per invocation.
  */
-export const makeConnect = (
-  options: GrpcConnectInvokerOptions,
-): Effect.Effect<GrpcInvokerService> =>
+export const makeConnect = (options: {
+  readonly transport: Transport;
+  readonly serverAddress?: URL | undefined;
+}): Effect.Effect<ProtocolService> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<never>();
-    const transport = options.transport;
 
-    // One connect client per service descriptor, built on first use. The
-    // transport is fixed for the invoker, so the cache is too.
-    const clients = new Map<
-      GrpcMethodEntry["service"],
-      Record<string, unknown>
-    >();
+    // One connect client per service descriptor, built on first use.
+    const clients = new Map<DescService, Record<string, ClientFn>>();
 
-    /**
-     * @throws `Error` when the entry names a method the service descriptor
-     * does not declare. Registry entries carry `localName` verbatim — the
-     * built-in services hand-write it — so a mismatch is a wiring defect, not
-     * a status a caller could act on. The call is still recorded as
-     * `unimplemented` first: the defect kills the fiber, which would
-     * otherwise close the span OK, attributeless and without a duration
-     * observation, hiding the broken wiring from telemetry entirely.
-     */
-    const resolveMethod = (
-      entry: GrpcMethodEntry,
-      record: GrpcTracing.StatusRecorder,
-    ) => {
-      let client = clients.get(entry.service);
+    const clientFn = (method: Method): ClientFn => {
+      const service = method.desc.parent;
+      let client = clients.get(service);
       if (!client) {
-        client = createClient(entry.service, transport) as Record<
+        client = createClient(service, options.transport) as Record<
           string,
-          unknown
+          ClientFn
         >;
-        clients.set(entry.service, client);
+        clients.set(service, client);
       }
-      const method = client[entry.localName];
-      if (typeof method !== "function") {
-        record("unimplemented");
-        throw new Error(
-          `gRPC client for ${entry.service.typeName} has no method '${entry.localName}' (tag ${entry.tag})`,
-        );
-      }
-      return method.bind(client) as (
-        input: unknown,
-        options?: CallOptions,
-      ) => unknown;
+      return client[method.desc.localName] as ClientFn;
     };
 
     const openRequests = (
-      entry: GrpcMethodEntry,
+      method: Method,
       requests: Stream.Stream<unknown, unknown>,
       controller: AbortController,
     ) =>
       StreamBridge.requestPump(
-        Stream.mapEffect(requests, (value) =>
-          MethodRegistry.encodeRequest(entry, value),
-        ),
+        Stream.mapEffect(requests, (value) => Codec.encodeInput(method, value)),
         context,
         () => controller.abort(),
       );
@@ -91,7 +65,7 @@ export const makeConnect = (
     // surfaces as interruption and would otherwise end the span with an
     // interrupt-only exit that exporters map to OK.
     const withCallSpanEffect = <A, E>(
-      entry: GrpcMethodEntry,
+      method: Method,
       body: (call: CallSpan) => Effect.Effect<A, E>,
     ): Effect.Effect<A, E> =>
       Effect.suspend(() => {
@@ -100,7 +74,7 @@ export const makeConnect = (
           Effect.gen(function* () {
             const spanScope = yield* Scope.make();
             const call = yield* makeCallSpan(
-              entry,
+              method,
               spanScope,
               (code) => (finalCode ??= code),
             );
@@ -127,7 +101,7 @@ export const makeConnect = (
     // uninterruptible so the span scope cannot leak between creation and
     // finalizer registration.
     const withCallSpanStream = <E>(
-      entry: GrpcMethodEntry,
+      method: Method,
       body: (
         call: CallSpan,
       ) => Effect.Effect<Stream.Stream<unknown, E>, E, Scope.Scope>,
@@ -138,7 +112,7 @@ export const makeConnect = (
             let finalCode: GrpcStatusCode | undefined;
             const spanScope = yield* Scope.make();
             const call = yield* makeCallSpan(
-              entry,
+              method,
               spanScope,
               (code) => (finalCode ??= code),
             );
@@ -159,17 +133,17 @@ export const makeConnect = (
       );
 
     const makeCallSpan = (
-      entry: GrpcMethodEntry,
+      method: Method,
       spanScope: Scope.Scope,
       onCode: (code: GrpcStatusCode) => void,
     ): Effect.Effect<CallSpan> =>
       Effect.gen(function* () {
         const span = yield* Effect.makeSpanScoped(
-          GrpcTracing.spanName(entry),
-          GrpcTracing.clientSpanOptions(entry, options.serverAddress),
+          method.name,
+          GrpcTracing.clientSpanOptions(method, options.serverAddress),
         ).pipe(Scope.provide(spanScope));
         const baseRecord = GrpcTracing.clientCallRecorder({
-          entry,
+          method,
           span,
           context,
           serverAddress: options.serverAddress,
@@ -187,7 +161,7 @@ export const makeConnect = (
     // header-construction throw (a defect on streaming shapes, a generic
     // `unknown` on unary).
     const recordMetadata = (
-      options: GrpcCallOptions | undefined,
+      options: CallOptions | undefined,
       record: GrpcTracing.StatusRecorder,
     ) => validateCallMetadata(options).pipe(recorded(record));
 
@@ -229,21 +203,21 @@ export const makeConnect = (
         },
       });
 
-    const unary: GrpcInvokerService["unary"] = (tag, request, callOptions) => {
-      const entry = MethodRegistry.lookup(options.registry, tag, "unary");
-      if (!entry) return Effect.fail(unknownTag(tag));
-      return withCallSpanEffect(entry, ({ span, record }) =>
+    const unary = (
+      method: Method,
+      request: unknown,
+      callOptions?: CallOptions,
+    ) =>
+      withCallSpanEffect(method, ({ span, record }) =>
         Effect.gen(function* () {
           yield* recordMetadata(callOptions, record);
-          const method = resolveMethod(entry, record);
-          const grpcRequest = yield* MethodRegistry.encodeRequest(
-            entry,
-            request,
-          ).pipe(recorded(record));
+          const message = yield* Codec.encodeInput(method, request).pipe(
+            recorded(record),
+          );
           const value = yield* Effect.tryPromise({
             try: (signal) =>
-              method(
-                grpcRequest,
+              clientFn(method)(
+                message,
                 callOptionsFor(callOptions, span, signal),
               ) as Promise<unknown>,
             catch: (cause) => {
@@ -252,37 +226,27 @@ export const makeConnect = (
               return error;
             },
           });
-          const response = yield* MethodRegistry.decodeResponse(
-            entry,
-            value,
-          ).pipe(recorded(record));
+          const response = yield* Codec.decodeOutput(method, value).pipe(
+            recorded(record),
+          );
           record("ok");
           return response;
         }),
       );
-    };
 
-    const serverStream: GrpcInvokerService["serverStream"] = (
-      tag,
-      request,
-      callOptions,
-    ) => {
-      const entry = MethodRegistry.lookup(
-        options.registry,
-        tag,
-        "server-streaming",
-      );
-      if (!entry) return Stream.fail(unknownTag(tag));
-      return withCallSpanStream<GrpcStatusError.GrpcStatusError>(
-        entry,
+    const serverStream = (
+      method: Method,
+      request: unknown,
+      callOptions?: CallOptions,
+    ) =>
+      withCallSpanStream<GrpcStatusError.GrpcStatusError>(
+        method,
         ({ span, record }) =>
           Effect.gen(function* () {
             yield* recordMetadata(callOptions, record);
-            const method = resolveMethod(entry, record);
-            const grpcRequest = yield* MethodRegistry.encodeRequest(
-              entry,
-              request,
-            ).pipe(recorded(record));
+            const message = yield* Codec.encodeInput(method, request).pipe(
+              recorded(record),
+            );
             const controller = new AbortController();
             // An early consumer close aborts a live call, so the
             // finalizer's `cancelled` is correct for what remains; natural
@@ -295,8 +259,8 @@ export const makeConnect = (
             );
             const responses = yield* invokeStream(
               () =>
-                method(
-                  grpcRequest,
+                clientFn(method)(
+                  message,
                   callOptionsFor(callOptions, span, controller.signal),
                 ) as AsyncIterable<unknown>,
               record,
@@ -304,49 +268,35 @@ export const makeConnect = (
             return Stream.fromAsyncIterable(responses, (cause) =>
               GrpcStatusError.fromConnectError(cause),
             ).pipe(
-              Stream.mapEffect((message) =>
-                MethodRegistry.decodeResponse(entry, message),
-              ),
+              Stream.mapEffect((value) => Codec.decodeOutput(method, value)),
               recordedStream(record),
               Stream.onEnd(Effect.sync(() => record("ok"))),
             );
           }),
       );
-    };
 
-    const clientStream: GrpcInvokerService["clientStream"] = <A, E>(
-      tag: string,
-      requests: Stream.Stream<A, E>,
-      callOptions?: GrpcCallOptions,
-    ) => {
-      const entry = MethodRegistry.lookup(
-        options.registry,
-        tag,
-        "client-streaming",
-      );
-      if (!entry) return Effect.fail(unknownTag(tag));
-      return withCallSpanEffect<unknown, GrpcStatusError.GrpcStatusError | E>(
-        entry,
+    const clientStream = <E>(
+      method: Method,
+      requests: Stream.Stream<unknown, E>,
+      callOptions?: CallOptions,
+    ) =>
+      withCallSpanEffect<unknown, GrpcStatusError.GrpcStatusError | E>(
+        method,
         ({ span, record }) =>
           Effect.gen(function* () {
             yield* recordMetadata(callOptions, record);
-            const method = resolveMethod(entry, record);
             const controller = new AbortController();
-            const pump = openRequests(
-              entry,
-              requests as Stream.Stream<unknown, unknown>,
-              controller,
-            );
+            const pump = openRequests(method, requests, controller);
             const result = yield* Effect.promise(
               async (signal): Promise<CallResult> => {
                 const abort = () => controller.abort();
                 signal.addEventListener("abort", abort, { once: true });
                 try {
-                  const call = method(
+                  const response = clientFn(method)(
                     pump.iterable,
                     callOptionsFor(callOptions, span, controller.signal),
                   ) as Promise<unknown>;
-                  return { ok: true, value: await call };
+                  return { ok: true, value: await response };
                 } catch (cause) {
                   return { ok: false, cause };
                 } finally {
@@ -365,39 +315,27 @@ export const makeConnect = (
               record(error.code);
               return yield* Effect.fail(error);
             }
-            const response = yield* MethodRegistry.decodeResponse(
-              entry,
+            const response = yield* Codec.decodeOutput(
+              method,
               result.value,
             ).pipe(recorded(record));
             record("ok");
             return response;
           }),
       );
-    };
 
-    const bidiStream: GrpcInvokerService["bidiStream"] = <A, E>(
-      tag: string,
-      requests: Stream.Stream<A, E>,
-      callOptions?: GrpcCallOptions,
-    ) => {
-      const entry = MethodRegistry.lookup(
-        options.registry,
-        tag,
-        "bidi-streaming",
-      );
-      if (!entry) return Stream.fail(unknownTag(tag));
-      return withCallSpanStream<GrpcStatusError.GrpcStatusError | E>(
-        entry,
+    const bidiStream = <E>(
+      method: Method,
+      requests: Stream.Stream<unknown, E>,
+      callOptions?: CallOptions,
+    ) =>
+      withCallSpanStream<GrpcStatusError.GrpcStatusError | E>(
+        method,
         ({ span, record }) =>
           Effect.gen(function* () {
             yield* recordMetadata(callOptions, record);
-            const method = resolveMethod(entry, record);
             const controller = new AbortController();
-            const pump = openRequests(
-              entry,
-              requests as Stream.Stream<unknown, unknown>,
-              controller,
-            );
+            const pump = openRequests(method, requests, controller);
             // `record` keeps only the first status. Natural completion and
             // failures record below; any earlier scope close (consumer
             // short-circuiting via `Stream.take`, interruption) aborts a
@@ -412,7 +350,7 @@ export const makeConnect = (
             );
             const responses = yield* invokeStream(
               () =>
-                method(
+                clientFn(method)(
                   pump.iterable,
                   callOptionsFor(callOptions, span, controller.signal),
                 ) as AsyncIterable<unknown>,
@@ -424,9 +362,7 @@ export const makeConnect = (
               (cause): GrpcStatusError.GrpcStatusError | E =>
                 GrpcStatusError.fromConnectError(cause),
             ).pipe(
-              Stream.mapEffect((message) =>
-                MethodRegistry.decodeResponse(entry, message),
-              ),
+              Stream.mapEffect((value) => Codec.decodeOutput(method, value)),
               Stream.mapError((error) => {
                 record(streamingFailureCode(error));
                 return error;
@@ -435,10 +371,14 @@ export const makeConnect = (
             );
           }),
       );
-    };
 
-    return { unary, serverStream, clientStream, bidiStream };
+    // The bodies work on `unknown`: a method's schemas, not its type
+    // parameters, are what make a value the right shape.
+    return { unary, serverStream, clientStream, bidiStream } as ProtocolService;
   });
+
+/** A method of connect's generated client, whatever its call shape. */
+type ClientFn = (input: unknown, options?: ConnectCallOptions) => unknown;
 
 interface CallSpan {
   readonly span: Tracer.Span;
@@ -453,10 +393,10 @@ const streamingFailureCode = (error: unknown): GrpcStatusCode =>
   error instanceof GrpcStatusError.GrpcStatusError ? error.code : "cancelled";
 
 const callOptionsFor = (
-  options: GrpcCallOptions | undefined,
+  options: CallOptions | undefined,
   span: Tracer.Span,
   signal: AbortSignal,
-): CallOptions => {
+): ConnectCallOptions => {
   // Metadata has already been validated by `recordMetadata`, so the codec
   // cannot be handed a value its key forbids.
   const headers = GrpcMetadata.toHeaders(

@@ -1,18 +1,15 @@
 import { NodeRuntime } from "@effect/platform-node";
-import { Effect, Stream } from "effect";
+import { Effect, Layer, Stream } from "effect";
 
 import {
   GrpcNodeServer,
   GrpcReflection,
+  GrpcServer,
   GrpcStatusError,
 } from "@effect-grpc/effect-grpc";
-import {
-  UserServiceGrpcRegistry,
-  UserServiceHandlers,
-  type UserServiceImplementation,
-} from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
+import { UserService } from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
 
-import { featureShowcaseService } from "./featureShowcase.ts";
+import { FeatureShowcaseLive } from "./featureShowcase.ts";
 import {
   attachRequestId,
   CurrentRequest,
@@ -32,7 +29,7 @@ const port = Number(getArg("port", "50051"));
 // Handlers read the call's typed request id off the gRPC context and hand it
 // to domain code as the application's own `CurrentRequest` service — provided
 // per call around the domain effect/stream, so nothing else in `R` changes.
-const implementation: UserServiceImplementation = {
+const UserServiceLive = GrpcServer.handlers(UserService, {
   getUser: (request, context) =>
     Effect.gen(function* () {
       const { requestId } = yield* CurrentRequest;
@@ -67,26 +64,16 @@ const implementation: UserServiceImplementation = {
       Stream.provideService(CurrentRequest, currentRequest(context)),
     );
   },
-};
+});
 
-const services = [
-  {
-    registry: UserServiceGrpcRegistry,
-    handlers: UserServiceHandlers(implementation),
-  },
-  featureShowcaseService,
-] as const;
+const services = [UserServiceLive, FeatureShowcaseLive];
 
-const program = Effect.scoped(
-  GrpcNodeServer.serveAll({
-    host,
-    port,
-    // Reflection lets `grpcurl -plaintext 127.0.0.1:50051 list` and
-    // `describe` work without local .proto files.
-    services: [...services, GrpcReflection.service(services)],
-    // Native connect interceptors run once per call, before the handler.
-    interceptors: [attachRequestId],
-  }),
-);
-
-NodeRuntime.runMain(program);
+GrpcNodeServer.layer({
+  host,
+  port,
+  // Reflection lets `grpcurl -plaintext 127.0.0.1:50051 list` and
+  // `describe` work without local .proto files.
+  services: [...services, GrpcReflection.handlers(services)],
+  // Native connect interceptors run once per call, before the handler.
+  interceptors: [attachRequestId],
+}).pipe(Layer.launch, NodeRuntime.runMain);

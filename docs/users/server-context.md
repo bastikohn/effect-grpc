@@ -1,17 +1,20 @@
 # Server Call Context and Interceptors
 
-Every generated server handler receives a `CodegenSupport.GrpcServerContext`
-as its second argument: a small, read-only view of the call it is serving.
-Native connect server interceptors, registered once on
-`GrpcNodeServer.serve`/`serveAll`, run around every call and can attach typed
-values that handlers read from that context.
+Every server handler receives a `GrpcServer.CallContext` as its second
+argument: a small, read-only view of the call it is serving. Native connect
+server interceptors, registered once on `GrpcNodeServer.layer`/`make`, run
+around every call and can attach typed values that handlers read from that
+context.
 
 ## The handler context
 
 ```ts
-interface GrpcServerContext {
+interface CallContext {
   readonly metadata: GrpcMetadata.GrpcMetadata;
-  readonly method: { readonly tag: string; readonly kind: GrpcMethodKind };
+  readonly method: {
+    readonly name: string;
+    readonly kind: GrpcService.MethodKind;
+  };
   readonly signal: AbortSignal;
   readonly remainingTimeoutMs: () => number | undefined;
   readonly getContextValue: <T>(key: ContextKey<T>) => T;
@@ -24,10 +27,10 @@ streaming handler keeps that call's view for as long as it iterates.
 - **`metadata`** — the incoming request metadata, normalized (lower-cased
   keys, `-bin` values decoded to bytes). It reflects the headers as delivered
   after upstream interceptors.
-- **`method`** — the registry identity of the method: `tag` is exactly the
-  registry tag (`demo.v1.UserService/GetUser`, no leading slash) and `kind`
-  is one of `unary`, `server-streaming`, `client-streaming`,
-  `bidi-streaming`.
+- **`method`** — the method being served: `name` is its full name
+  (`demo.v1.UserService/GetUser`, no leading slash) and `kind` is one of
+  `unary`, `server_streaming`, `client_streaming`, `bidi_streaming`, spelled
+  as protobuf-es spells them.
 - **`signal`** — connect's own call signal, the one to hand to external
   asynchronous work (an outgoing `fetch`, a database driver). It aborts when
   the client cancels and when the deadline expires, **but also when the call
@@ -47,7 +50,7 @@ streaming handler keeps that call's view for as long as it iterates.
 
 `remainingTimeoutMs() === 0` means the upstream budget is **exhausted**. A
 `timeoutMs` of zero (or any non-positive value) on an outgoing
-`GrpcCallOptions` means **no deadline**. Never forward the number blindly to
+`GrpcClient.CallOptions` means **no deadline**. Never forward the number blindly to
 a downstream call:
 
 ```ts
@@ -64,7 +67,7 @@ Automatic deadline propagation is not part of this release.
 
 ## Server interceptors
 
-`GrpcNodeServer.serve` and `serveAll` accept connect `Interceptor`s:
+`GrpcNodeServer.layer` and `make` accept connect `Interceptor`s:
 
 ```ts
 import type { Interceptor } from "@connectrpc/connect";
@@ -74,10 +77,10 @@ const log: Interceptor = (next) => async (request) => {
   return next(request);
 };
 
-GrpcNodeServer.serveAll({
+GrpcNodeServer.layer({
   host: "0.0.0.0",
   port: 50051,
-  services: [userService, GrpcHealth.service],
+  services: [UserServiceLive, GrpcHealth.handlers],
   interceptors: [log],
 });
 ```
@@ -112,15 +115,14 @@ leaves behavior unchanged, and the array you pass is never mutated.
 
 Interceptors keep connect's Promise/`AsyncIterable` API. They are not Effect
 code, and the runtime does not run them inside an Effect fiber. Callers who
-assemble their own `ConnectRouter` and call `serve` with `routes` configure
-interceptors the same way — the option is the only place the chain is
-installed.
+mount `GrpcServer.toRoutes` on a connect adapter of their own pass
+interceptors to that adapter instead.
 
 ### Refusing a call
 
 An interceptor that rejects a call throws a `ConnectError` at its own
-boundary, without calling `next`. Handlers never run, and generated clients
-receive the usual `GrpcStatusError` translation:
+boundary, without calling `next`. Handlers never run, and clients receive the
+usual `GrpcStatusError` translation:
 
 ```ts
 import { Code, ConnectError } from "@connectrpc/connect";
@@ -160,7 +162,7 @@ export const attachRequestId: Interceptor = (next) => async (request) => {
 ```
 
 ```ts
-// A generated handler reads it back, typed.
+// A handler reads it back, typed.
 getUser: (request, context) =>
   Effect.gen(function* () {
     const requestId = context.getContextValue(requestIdKey);
@@ -180,8 +182,7 @@ Domain code should not depend on the gRPC context. Read the typed value in
 the handler, build the application's own service value, and provide it
 around the domain effect or stream with `Effect.provideService` /
 `Stream.provideService`. Only that requirement is discharged; every other
-dependency still flows through the generated handler builder and
-`serveAll`, exactly as before:
+dependency still becomes a requirement of the server layer:
 
 ```ts
 export class CurrentRequest extends Context.Service<
@@ -189,12 +190,12 @@ export class CurrentRequest extends Context.Service<
   { readonly requestId: string | undefined; readonly method: string }
 >()("app/CurrentRequest") {}
 
-export const currentRequest = (context: CodegenSupport.GrpcServerContext) => ({
+export const currentRequest = (context: GrpcServer.CallContext) => ({
   requestId: context.getContextValue(requestIdKey),
-  method: context.method.tag,
+  method: context.method.name,
 });
 
-const implementation: UserServiceImplementation<Users> = {
+const UserServiceLive = GrpcServer.handlers(UserService, {
   getUser: (request, context) =>
     findUser(request.id).pipe(
       Effect.provideService(CurrentRequest, currentRequest(context)),
@@ -203,7 +204,7 @@ const implementation: UserServiceImplementation<Users> = {
     userEvents(request.tenantId).pipe(
       Stream.provideService(CurrentRequest, currentRequest(context)),
     ),
-};
+});
 ```
 
 The demo server (`examples/simple-server/src/requestContext.ts`) is the
@@ -213,10 +214,7 @@ Typed context values are meant for immutable request data — an id, a
 principal, a tenant. The library does not dispose values an interceptor
 stores, so do not park a connection or a lock there. A request-scoped
 _resource_ belongs to Effect's scoped acquisition inside the handler effect
-or the response stream, where its lifetime matches the call. And, as
-before, never provide server-lifetime dependencies to the short-lived
-handlers effect itself — see the warning on
-`GrpcServerProtocol.handlersEffect`.
+or the response stream, where its lifetime matches the call.
 
 ## Observability boundary
 
@@ -227,12 +225,10 @@ client span records the status (`PERMISSION_DENIED`, ...) but there is no
 server span for that call. Accepted calls keep their existing span parenting
 and status recording.
 
-## Compatibility
+## In memory
 
-The new context fields are required on the context the server delivers.
-Handlers that only read `metadata` keep working unchanged. Handwritten
-handler tests or fixtures that construct a `GrpcServerContext` literal
-themselves must now supply `method`, `signal`, `remainingTimeoutMs` and
-`getContextValue`; `GrpcInvoker.layerInMemory` is unaffected — its handlers
-receive the separate `GrpcInMemoryCall` context, and it does not run server
-interceptors.
+`GrpcClient.layerProtocolInMemory` and the generated `layerTest` run the same
+handlers and hand them a `CallContext` too: metadata is normalized as on the
+wire and `remainingTimeoutMs()` counts down from the call's `timeoutMs`. There
+are no server interceptors in memory, so `getContextValue` always yields the
+key's default and `signal` never aborts.

@@ -10,30 +10,13 @@ import { createImportSymbol, type ImportSymbol } from "@bufbuild/protoplugin";
  */
 
 export const Schema = createImportSymbol("Schema", "effect");
-export const Stream = createImportSymbol("Stream", "effect");
-export const Effect = createImportSymbol("Effect", "effect");
 export const Layer = createImportSymbol("Layer", "effect");
 export const Context = createImportSymbol("Context", "effect");
 
 const runtimePackage = "@effect-grpc/effect-grpc";
-export const CodegenSupport = createImportSymbol(
-  "CodegenSupport",
-  runtimePackage,
-);
-export const GrpcInvoker = createImportSymbol("GrpcInvoker", runtimePackage);
+export const GrpcClient = createImportSymbol("GrpcClient", runtimePackage);
 export const GrpcSchema = createImportSymbol("GrpcSchema", runtimePackage);
-export const GrpcMethodRegistry = createImportSymbol(
-  "GrpcMethodRegistry",
-  runtimePackage,
-);
-export const GrpcServerProtocol = createImportSymbol(
-  "GrpcServerProtocol",
-  runtimePackage,
-);
-export const GrpcStatusError = createImportSymbol(
-  "GrpcStatusError",
-  runtimePackage,
-);
+export const GrpcService = createImportSymbol("GrpcService", runtimePackage);
 
 // Sibling generated files are addressed project-root relative with a `.js`
 // ending; protoplugin relativizes the path to the importing file and rewrites
@@ -53,15 +36,3 @@ export const effectValue = (
   name: string,
 ): ImportSymbol =>
   createImportSymbol(name, `./${protoBase(protoFileName)}_effect_grpc.js`);
-
-/**
- * A type exported by another proto file's `*_effect_grpc` output. Type-only:
- * the generated type aliases have no runtime binding, so a value import of
- * one would break at ESM load time when a transpile-only consumer keeps it.
- */
-export const effectType = (protoFileName: string, name: string): ImportSymbol =>
-  createImportSymbol(
-    name,
-    `./${protoBase(protoFileName)}_effect_grpc.js`,
-    true,
-  );

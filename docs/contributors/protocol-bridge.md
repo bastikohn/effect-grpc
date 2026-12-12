@@ -1,25 +1,22 @@
 # Protocol Bridge
 
-On the client side, `GrpcInvoker` is the single seam: generated clients invoke
-all four call shapes through it, and its connect adapter resolves the native
-Connect client method, applies codecs and call options, and ties Effect
-interruption to call cancellation with an `AbortController`.
-`GrpcClientProtocol` builds the connect transport and provides the invoker
-layer — there is no client-side `RpcClient.Protocol` anymore.
+On the client side, `GrpcClient.Protocol` is the single seam: a typed client
+calls one of its four functions with the `Method` being invoked. The connect
+protocol (`internal/connectProtocol.ts`) resolves the native connect client
+method from the method's descriptor, applies the codec and call options, and
+ties Effect interruption to call cancellation with an `AbortController`.
+`GrpcNodeClient` only builds the HTTP/2 transport that protocol runs over.
 
-On the server side, `GrpcServerProtocol.GrpcHandlers` is the single seam: a
-map from method tag to one handler per call shape. Generated `*Handlers`
-functions return that map as an `Effect` that captures the build-time context;
-`GrpcNodeServer.serveAll` runs each one, merges the
-maps, and `GrpcServerProtocol.make` registers connect routes for every
-registry entry. Methods without a registered handler fail with
-`unimplemented`. The `GrpcMethodRegistry` is the sole codec authority: request
-messages are decoded (`invalid_argument` on failure) and response values are
-encoded (`internal` on failure) per message around the handler.
+On the server side, `GrpcServer.toRoutes` turns `Handlers` values into connect
+routes. It captures the Effect context once — that is where the handlers'
+requirements live — and registers each service with the methods that have a
+handler; connect itself answers `unimplemented` for the rest. Around every
+handler, request messages are decoded (`invalid_argument` on failure) and
+response values are encoded (`internal` on failure) by the method's schemas.
 
 Execution runs through two templates, one per connect response shape (Promise
 vs async-generator); each picks its request source by call kind and builds
-the handler's `GrpcServerContext` from connect's `HandlerContext` with one
+the handler's `CallContext` from connect's `HandlerContext` with one
 private per-call mapper — the context interceptors have already run on, so
 its metadata reflects post-interceptor headers, its signal is connect's own,
 and its remaining-time and typed-value reads delegate to the live call:
@@ -39,11 +36,11 @@ and its remaining-time and typed-value reads delegate to the live call:
 `internal/streamBridge.ts` owns the `Stream` <-> `AsyncIterable` termination
 semantics on both sides:
 
-- `GrpcInvoker`'s connect adapter converts the caller's `Stream` into the
+- The connect protocol converts the caller's `Stream` into the
   `AsyncIterable` a connect client method expects. If the request stream
   fails, the call is cancelled and the original error is replayed to the
   caller.
-- The server protocol wraps the incoming request `AsyncIterable` as a `Stream`
+- The server wraps the incoming request `AsyncIterable` as a `Stream`
   (decoding per message). connect-node surfaces a client cancellation
   server-side as a clean end of the request iterable plus an aborted handler
   signal, so the request stream fails with `cancelled` when the signal is

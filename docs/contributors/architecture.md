@@ -2,66 +2,80 @@
 
 The repository has two public packages:
 
-- `@effect-grpc/effect-grpc` owns the native gRPC runtime bridge, status and
-  metadata types, node server helper, and codegen support helpers.
-- `@effect-grpc/protoc-gen-effect-grpc` owns build-time generation from
-  protobuf descriptors to Effect schemas, registries, clients, and server
-  handlers.
+- `@effect-grpc/effect-grpc` — the runtime: service definitions, the client
+  and server built from them, the Node transport, status and metadata types,
+  and the well-known-type codecs.
+- `@effect-grpc/protoc-gen-effect-grpc` — the build-time plugin that turns
+  protobuf descriptors into Effect schemas, service definitions and client
+  classes.
 
-Generated code is the contract between the packages. It imports protobuf-es
-service descriptors, builds a `GrpcMethodRegistry`, and exposes a narrow client
-and server facade. Generated clients invoke every method kind through the
-`GrpcInvoker` seam — the single client-side entry point to the transport —
-while generated `*Handlers` functions return every method kind as an `Effect`
-of the `GrpcServerProtocol.GrpcHandlers` map — the single server-side handler
-seam.
-Runtime code should not need to inspect `.proto` files.
+## One data model
 
-Server-side cross-cutting behavior is connect's: `GrpcNodeServer.serve` and
-`serveAll` forward native `Interceptor`s to the connect node adapter, once,
-and nowhere else. Handlers see one call through
-`CodegenSupport.GrpcServerContext`, a per-RPC view the server protocol maps
-from connect's `HandlerContext` (metadata, method identity, the live signal,
-the live remaining time, and typed context values). There is no second
-interceptor dispatcher and no Effect middleware pipeline.
+Everything hangs off `GrpcService`: a protobuf-es service descriptor paired
+with an Effect `Schema` for each method's input and output
+(`GrpcService.make`). Call kinds, wire paths and routing come from the
+descriptor; domain types and codecs come from the schemas. A schema's encoded
+side _is_ the protobuf-es message, so one schema pass is the whole conversion
+between wire and domain values (`internal/codec.ts`), with one error policy: a
+request the codec rejects is `invalid_argument`, a response it rejects is
+`internal`.
 
-Symbols exported from package roots are public. Files under `internal/*` are not
-public and package exports intentionally block those subpaths.
+Generated code is therefore data, not behaviour: schemas, one
+`GrpcService.make(...)` per service, and one `Context.Service` client class
+whose `layer` is `GrpcClient.make(service)`. There is no generated server
+code. `GrpcHealth` and `GrpcReflection` are hand-written in exactly the
+generated shape.
+
+## Modules
+
+| Module                                              | Owns                                                                                                |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `GrpcService`                                       | The service definition and its `Method`s.                                                           |
+| `GrpcClient`                                        | The typed `Client`, the `Protocol` service calls go through, the connect and in-memory protocols.   |
+| `GrpcServer`                                        | `handlers` (a service plus its implementation), the per-call `CallContext`, and the connect routes. |
+| `GrpcNodeClient` / `GrpcNodeServer`                 | Node's HTTP/2 transport and listener, TLS.                                                          |
+| `GrpcSchema`                                        | Codecs for `google.protobuf` well-known types.                                                      |
+| `GrpcStatusError`, `GrpcStatusCode`, `GrpcMetadata` | The error and metadata model shared by both sides.                                                  |
+| `GrpcAuth`, `GrpcHealth`, `GrpcReflection`          | Batteries built on the modules above.                                                               |
+
+`GrpcClient.Protocol` is the single client-side seam: four functions, one per
+call shape, each taking a `Method`. A protocol owns codecs, deadlines, status
+mapping and telemetry. `GrpcServer.Handlers` is the single server-side seam: a
+plain `{ service, implementation }` value. The node server and the in-memory
+protocol both run those same handlers, so there is one handler model.
+
+Server-side cross-cutting behaviour is connect's: `GrpcNodeServer` forwards
+native `Interceptor`s to the connect node adapter, once, and nowhere else.
+There is no second interceptor dispatcher and no Effect middleware pipeline.
+
+Symbols exported from package roots are public. Files under `internal/*` are
+not public and package exports intentionally block those subpaths.
 
 ## Codegen
 
-`protoc-gen-effect-grpc` builds a small model from protobuf descriptors and then
-prints deterministic TypeScript. The model is intentionally narrower than
+`protoc-gen-effect-grpc` builds a small model from protobuf descriptors and
+then prints deterministic TypeScript. The model is intentionally narrower than
 protobuf itself. Unsupported protobuf constructs must fail before code is
 emitted — do not map a field to a broader schema just to make generation
-succeed. Each newly supported protobuf feature needs a descriptor/plugin fixture
-test, generated snapshot coverage, round-trip coverage through real protobuf-es
-messages,
-and E2E coverage when the feature affects transport behavior.
-
-Generated client method errors use a named `<ServiceName>ClientError` alias to
-keep method signatures readable.
+succeed. Each newly supported protobuf feature needs a descriptor/plugin
+fixture test, generated snapshot coverage, round-trip coverage through real
+protobuf-es messages, and E2E coverage when the feature affects transport
+behavior.
 
 ## Testing
 
 Use the demo E2E suites as the reference vertical slice for native gRPC
 behavior across all four method kinds. They cover success, status failures,
 metadata, trace headers, deadlines, mid-stream failures, request-stream
-failures, cancellation in both directions, and protocol scope finalization.
+failures, cancellation in both directions, TLS, and server interceptors.
 
-Runtime protocol tests should cover behavior that can be asserted without a
-real socket, including the codec error policy per call shape, unimplemented
-methods, handler interruption when a call is aborted, and the per-call
-handler context (`test/serverContext.test.ts`, against a fake connect
-`HandlerContext` with its own values store and timeout getter). The
-`interceptors` option itself bypasses that fake router, so it is covered only
-by the native-transport suite (`examples/simple-client/test/server-context-e2e.test.ts`).
-`GrpcInvoker.layerInMemory` is the network-free stand-in for the client seam,
-and invoker tests assert both adapters share invocation semantics, including
-the public deadline contract: a positive `timeoutMs` bounds the lifetime of
-every call shape with `deadline_exceeded`. The in-memory adapter stays at the
-domain level on purpose — it does not emulate HTTP/2, wire framing, or
-`grpc-timeout` headers, or native server interceptors.
+Runtime tests cover what can be asserted without a real socket: the codec
+error policy per call shape, handler interruption when a call is aborted, the
+per-call handler context, telemetry, and parity between the connect and
+in-memory protocols — including the public deadline contract, that a positive
+`timeoutMs` bounds the lifetime of every call shape with `deadline_exceeded`.
+The in-memory protocol stays at the domain level on purpose: it does not
+emulate HTTP/2, wire framing, `grpc-timeout` headers, or server interceptors.
 
 Generator tests should use descriptor/plugin fixtures for every unsupported
 protobuf construct so codegen fails clearly instead of emitting incorrect

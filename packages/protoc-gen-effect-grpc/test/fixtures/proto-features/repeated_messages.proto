@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package features.v1;
 
+import "google/protobuf/timestamp.proto";
+
 service RepeatedMessageFeature {
   rpc Echo(UserList) returns (UserList);
 }
@@ -10,9 +12,13 @@ message UserList {
   repeated User users = 1;
 }
 
+// Recursive, with a field whose encoded side differs from its decoded one.
 message User {
   string id = 1;
   repeated Address addresses = 2;
+  User manager = 3;
+  repeated User reports = 4;
+  google.protobuf.Timestamp joined_at = 5;
 }
 
 message Address {

@@ -14,31 +14,17 @@ import {
 import { Cause, Deferred, Effect, Fiber, Layer, Option, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
+import { GrpcServer, type GrpcStatusError } from "@effect-grpc/effect-grpc";
 import {
-  GrpcClientProtocol,
-  GrpcMethodRegistry,
-  GrpcNodeServer,
-  GrpcServerProtocol,
-  type GrpcStatusError,
-} from "@effect-grpc/effect-grpc";
-import {
+  UserService,
   UserServiceClient,
-  UserServiceClientLayer,
-  UserServiceGrpcRegistry,
-  UserServiceHandlers,
-  type UserServiceClientService,
-  type UserServiceImplementation,
 } from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
 import {
+  FeatureShowcaseService,
   FeatureShowcaseServiceClient,
-  FeatureShowcaseServiceClientLayer,
-  FeatureShowcaseServiceGrpcRegistry,
-  FeatureShowcaseServiceHandlers,
-  type FeatureShowcaseServiceClientService,
-  type FeatureShowcaseServiceImplementation,
 } from "@effect-grpc/simple-proto/generated/features/v1/showcase_effect_grpc";
 
-import { freePort, withServer } from "./support.ts";
+import { protocol, withServer } from "./support.ts";
 
 // Native server interceptors and the per-call handler context, over the real
 // gRPC transport. `UserService` supplies the unary and server-streaming
@@ -106,52 +92,6 @@ describe("server interceptors", () => {
     expect(results[2]).toEqual(results[0]);
     expect(trace).toEqual(["only:request", "only:response"]);
     expect(interceptors).toHaveLength(1);
-  });
-
-  it("plumbs interceptors through serve as well as serveAll", async () => {
-    const trace: Array<string> = [];
-
-    const name = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const port = yield* freePort;
-          const { routes } = yield* GrpcServerProtocol.make({
-            registry: UserServiceGrpcRegistry,
-            handlers: yield* UserServiceHandlers({
-              ...userImplementation,
-              getUser: (request, context) =>
-                Effect.succeed({
-                  user: {
-                    id: request.id,
-                    name: context.getContextValue(requestIdKey) ?? "unset",
-                  },
-                }),
-            }),
-          });
-          yield* GrpcNodeServer.serve({
-            host: "127.0.0.1",
-            port,
-            routes,
-            interceptors: [
-              tracing("only", trace),
-              attachRequestId(() => "req-serve"),
-            ],
-          }).pipe(Effect.forkScoped);
-          yield* Effect.sleep("50 millis");
-
-          return yield* Effect.gen(function* () {
-            const client = yield* UserServiceClient;
-            const { user } = yield* client.getUser({ id: "1" });
-            return user?.name;
-          }).pipe(
-            Effect.provide(clientLayer(new URL(`http://127.0.0.1:${port}`))),
-          );
-        }),
-      ),
-    );
-
-    expect(name).toBe("req-serve");
-    expect(trace).toEqual(["only:request", "only:response"]);
   });
 
   it.each(shapes)(
@@ -284,7 +224,7 @@ describe("server call context", () => {
               getUser: (_request, context) =>
                 Effect.gen(function* () {
                   yield* Deferred.succeed(seenSignal, context.signal);
-                  yield* Deferred.succeed(seenMethod, context.method.tag);
+                  yield* Deferred.succeed(seenMethod, context.method.name);
                   return yield* Effect.never;
                 }).pipe(Effect.ensuring(Deferred.succeed(released, undefined))),
             },
@@ -494,9 +434,14 @@ const shapes = [
 ] as const;
 
 type Clients = {
-  readonly user: UserServiceClientService;
-  readonly features: FeatureShowcaseServiceClientService;
+  readonly user: UserServiceClient["Service"];
+  readonly features: FeatureShowcaseServiceClient["Service"];
 };
+
+type UserImplementation = GrpcServer.Implementation<typeof UserService>;
+type FeatureImplementation = GrpcServer.Implementation<
+  typeof FeatureShowcaseService
+>;
 
 /** Messages each shape's exchange yields — three for every streamed side. */
 const messageCount = {
@@ -550,7 +495,7 @@ function withClients<A, E>(
   });
 }
 
-const userImplementation: UserServiceImplementation = {
+const userImplementation: UserImplementation = {
   getUser: (request) =>
     Effect.succeed({ user: { id: request.id, name: "Ada" } }),
   watchUsers: (request) =>
@@ -564,7 +509,7 @@ const userImplementation: UserServiceImplementation = {
     ),
 };
 
-const featureImplementation: FeatureShowcaseServiceImplementation = {
+const featureImplementation: FeatureImplementation = {
   describe: (request) => Effect.succeed({ request, summary: "" }),
   uploadNotes: (requests) =>
     Stream.runCollect(requests).pipe(
@@ -584,8 +529,8 @@ const featureImplementation: FeatureShowcaseServiceImplementation = {
 const serve = <A, E>(
   options: {
     readonly interceptors?: ReadonlyArray<Interceptor>;
-    readonly user?: Partial<UserServiceImplementation>;
-    readonly features?: Partial<FeatureShowcaseServiceImplementation>;
+    readonly user?: Partial<UserImplementation>;
+    readonly features?: Partial<FeatureImplementation>;
   },
   use: Effect.Effect<A, E, UserServiceClient | FeatureShowcaseServiceClient>,
 ): Effect.Effect<A, E> =>
@@ -593,40 +538,25 @@ const serve = <A, E>(
     {
       interceptors: options.interceptors,
       services: [
-        {
-          registry: UserServiceGrpcRegistry,
-          handlers: UserServiceHandlers({
-            ...userImplementation,
-            ...options.user,
-          }),
-        },
-        {
-          registry: FeatureShowcaseServiceGrpcRegistry,
-          handlers: FeatureShowcaseServiceHandlers({
-            ...featureImplementation,
-            ...options.features,
-          }),
-        },
+        GrpcServer.handlers(UserService, {
+          ...userImplementation,
+          ...options.user,
+        }),
+        GrpcServer.handlers(FeatureShowcaseService, {
+          ...featureImplementation,
+          ...options.features,
+        }),
       ],
     },
-    (baseUrl) => use.pipe(Effect.provide(clientLayer(baseUrl))),
-  );
-
-const clientLayer = (baseUrl: URL) =>
-  Layer.mergeAll(
-    UserServiceClientLayer,
-    FeatureShowcaseServiceClientLayer,
-  ).pipe(
-    Layer.provide(
-      GrpcClientProtocol.layer({
-        baseUrl: baseUrl.toString().replace(/\/$/, ""),
-        defaultTimeoutMs: 5_000,
-        registry: GrpcMethodRegistry.merge([
-          UserServiceGrpcRegistry,
-          FeatureShowcaseServiceGrpcRegistry,
-        ]),
-      }),
-    ),
+    (baseUrl) =>
+      use.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            UserServiceClient.layer,
+            FeatureShowcaseServiceClient.layer,
+          ).pipe(Layer.provide(protocol(baseUrl, { defaultTimeoutMs: 5_000 }))),
+        ),
+      ),
   );
 
 /** Appends `name:request` on the way in and `name:response` on the way out. */

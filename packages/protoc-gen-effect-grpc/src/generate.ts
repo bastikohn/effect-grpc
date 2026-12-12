@@ -1,10 +1,10 @@
 import type { Printable } from "@bufbuild/protoplugin";
 
-import { generateClient } from "./generateClient.js";
-import { generateRegistry } from "./generateRegistry.js";
 import { generateSchemas } from "./generateSchemas.js";
-import { generateServer } from "./generateServer.js";
-import type { GeneratorFile } from "./types.js";
+import { clientName } from "./naming.js";
+import { exportDecl } from "./printing.js";
+import * as sym from "./symbols.js";
+import type { GeneratorFile, MethodTypeModel } from "./types.js";
 
 /**
  * One printable per generated line, printed into protoplugin's
@@ -14,10 +14,91 @@ import type { GeneratorFile } from "./types.js";
  * printed — with paths relativized, extensions rewritten per the
  * `import_extension` option, type-only imports split out, and colliding
  * foreign names aliased.
+ *
+ * A file holds the message and enum schemas and, per service, its
+ * `GrpcService` definition and client. Everything else — client methods,
+ * handler types, routing — the runtime derives from the definition.
  */
-export const generateFile = (file: GeneratorFile): ReadonlyArray<Printable> => [
-  ...generateSchemas(file),
-  ...generateRegistry(file),
-  ...generateClient(file),
-  ...generateServer(file),
-];
+export const generateFile = (file: GeneratorFile): ReadonlyArray<Printable> => {
+  assertUniqueNames(file);
+  return [
+    ...generateSchemas(file),
+    ...file.services.flatMap((service): ReadonlyArray<Printable> => {
+      const client = clientName(service.name);
+      return [
+        [
+          exportDecl("const", service.name),
+          " = ",
+          sym.GrpcService,
+          ".make(",
+          sym.pbValue(file.protoFileName, service.name),
+          ", {",
+        ],
+        ...service.methods.map(
+          (method): Printable => [
+            `  ${method.localName}: { input: `,
+            methodSchemaRef(method.inputType),
+            ", output: ",
+            methodSchemaRef(method.outputType),
+            " },",
+          ],
+        ),
+        "});",
+        "",
+        [
+          exportDecl("class", client),
+          " extends ",
+          sym.Context,
+          `.Service<${client}, `,
+          sym.GrpcClient,
+          `.Client<typeof ${service.name}>>()("${service.typeName}/Client") {`,
+        ],
+        [
+          "  static readonly layer = ",
+          sym.Layer,
+          `.effect(${client}, `,
+          sym.GrpcClient,
+          `.make(${service.name}));`,
+        ],
+        [
+          "  static readonly layerTest = ",
+          sym.GrpcClient,
+          `.layerTest(${client}, ${service.name});`,
+        ],
+        "}",
+        "",
+      ];
+    }),
+  ];
+};
+
+/**
+ * As a method input/output every well-known type is its message, so each
+ * one is the `GrpcSchema` codec of the same name.
+ */
+const methodSchemaRef = (type: MethodTypeModel): Printable =>
+  "wellKnown" in type
+    ? [sym.GrpcSchema, `.${type.wellKnown}`]
+    : type.importedFrom === undefined
+      ? type.name
+      : sym.effectValue(type.importedFrom, type.name);
+
+/**
+ * Every generated declaration shares the file's namespace, so e.g. a message
+ * named like a generated client (`UserServiceClient`) would be declared
+ * twice: protoplugin aliases colliding imports, never local declarations.
+ */
+const assertUniqueNames = (file: GeneratorFile) => {
+  const names = [
+    ...[...file.enums, ...file.messages, ...file.services].map(
+      (declaration) => declaration.name,
+    ),
+    ...file.services.map((service) => clientName(service.name)),
+  ];
+  const duplicate = names.find((name, index) => names.indexOf(name) !== index);
+  if (duplicate !== undefined) {
+    throw new Error(
+      `${file.protoFileName}: the generated name ${duplicate} is declared twice; rename the message, enum or service that collides with it.`,
+    );
+  }
+};

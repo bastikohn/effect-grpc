@@ -3,11 +3,12 @@
 [![npm version](https://img.shields.io/npm/v/@effect-grpc/effect-grpc.svg)](https://www.npmjs.com/package/@effect-grpc/effect-grpc)
 [![license](https://img.shields.io/npm/l/@effect-grpc/effect-grpc.svg)](https://github.com/bastikohn/effect-grpc/blob/main/LICENSE)
 
-Runtime support for generated [Effect](https://effect.website)-native gRPC
-clients and servers. Pairs with the build-time generator
+Native gRPC clients and servers for [Effect](https://effect.website). Pairs
+with the build-time generator
 [`@effect-grpc/protoc-gen-effect-grpc`](https://www.npmjs.com/package/@effect-grpc/protoc-gen-effect-grpc),
-which turns `.proto` service definitions into typed Effect clients, server
-handlers, and registries — no runtime `.proto` loading.
+which turns `.proto` services into typed service definitions — schemas plus
+the protobuf-es descriptor — from which this package derives clients and
+server handlers. No runtime `.proto` loading.
 
 ## Install
 
@@ -30,83 +31,77 @@ and generated clients with TypeScript 5.9.3 and 7.0.2.
 
 Generate code from your `.proto` files first (see
 [getting started](https://github.com/bastikohn/effect-grpc/blob/main/docs/users/getting-started.md)).
-Then serve the generated handlers:
+Then implement and serve a service:
 
 ```ts
 import { NodeRuntime } from "@effect/platform-node";
-import { Effect } from "effect";
-import { GrpcNodeServer } from "@effect-grpc/effect-grpc";
-import {
-  UserServiceGrpcRegistry,
-  UserServiceHandlers,
-} from "./generated/demo/v1/user_service_effect_grpc.js";
+import { GrpcNodeServer, GrpcServer } from "@effect-grpc/effect-grpc";
+import { Effect, Layer } from "effect";
 
-const program = Effect.scoped(
-  GrpcNodeServer.serveAll({
-    host: "127.0.0.1",
-    port: 50051,
-    services: [
-      {
-        registry: UserServiceGrpcRegistry,
-        handlers: UserServiceHandlers({
-          getUser: (request) =>
-            Effect.succeed({ user: { id: request.id, name: "Ada" } }),
-        }),
-      },
-    ],
-  }),
-);
+import { UserService } from "./generated/demo/v1/user_service_effect_grpc.js";
 
-NodeRuntime.runMain(program);
+const UserServiceLive = GrpcServer.handlers(UserService, {
+  getUser: ({ id }) => Effect.succeed({ user: { id, name: "Ada" } }),
+  watchUsers: ({ tenantId }) => userEvents(tenantId),
+});
+
+const ServerLive = GrpcNodeServer.layer({
+  host: "127.0.0.1",
+  port: 50051,
+  services: [UserServiceLive],
+});
+
+NodeRuntime.runMain(Layer.launch(ServerLive));
 ```
 
 And call it with the generated client:
 
 ```ts
+import { GrpcNodeClient } from "@effect-grpc/effect-grpc";
 import { Effect, Layer } from "effect";
-import { GrpcClientProtocol } from "@effect-grpc/effect-grpc";
-import {
-  UserServiceClient,
-  UserServiceClientLayer,
-  UserServiceGrpcRegistry,
-} from "./generated/demo/v1/user_service_effect_grpc.js";
 
-const clientLayer = UserServiceClientLayer.pipe(
+import { UserServiceClient } from "./generated/demo/v1/user_service_effect_grpc.js";
+
+const UsersLive = UserServiceClient.layer.pipe(
   Layer.provide(
-    GrpcClientProtocol.layer({
-      baseUrl: "http://127.0.0.1:50051",
-      registry: UserServiceGrpcRegistry,
-    }),
+    GrpcNodeClient.layerProtocol({ baseUrl: "http://127.0.0.1:50051" }),
   ),
 );
 
 const program = Effect.gen(function* () {
-  const client = yield* UserServiceClient;
-  const { user } = yield* client.getUser({ id: "123" });
+  const users = yield* UserServiceClient;
+  const { user } = yield* users.getUser({ id: "123" });
   return user;
-}).pipe(Effect.provide(clientLayer));
+}).pipe(Effect.provide(UsersLive));
+```
+
+In tests, swap the network for handlers:
+
+```ts
+const UsersTest = UserServiceClient.layerTest({
+  getUser: ({ id }) => Effect.succeed({ user: { id, name: "Ada" } }),
+});
 ```
 
 ## Features
 
-- All four gRPC method kinds, bridging `Effect`/`Stream` values and connect
-  calls directly over one transport — the `GrpcInvoker` seam on the client and
-  a unified handlers map on the server.
-- TLS and mTLS on both sides: `tls` on `GrpcNodeServer.serve`/`serveAll` and on
-  `GrpcClientProtocol.layer`/`makeTransport`.
+- All four gRPC method kinds as `Effect`s and `Stream`s, with deadlines,
+  cancellation and backpressure bridged in both directions.
+- One typed service definition per `.proto` service; clients and handler
+  types are derived from it, so there is no generated behaviour to maintain.
+- In-memory protocol for tests that runs the same handlers a server runs.
+- TLS and mTLS on both sides (`tls` on `GrpcNodeServer` and `GrpcNodeClient`).
 - Bearer authentication via `GrpcAuth`: a per-request `authorization` header
   interceptor plus static and auto-refreshing token layers.
-- Custom client interceptors: pass connect `Interceptor`s via `interceptors`,
-  or build metadata-resolving ones with
-  `GrpcClientProtocol.metadataInterceptor`.
-- Custom server interceptors via `interceptors` on
-  `GrpcNodeServer.serve`/`serveAll`, and a per-call handler context with
+- Health checking (`GrpcHealth`) and server reflection (`GrpcReflection`).
+- Client and server connect interceptors, and a per-call handler context with
   the method identity, the call signal, the remaining deadline, and typed
   values interceptors attach.
+- OpenTelemetry-semconv tracing and metrics on both sides.
 
 ## Error model
 
-Generated RPCs fail with `GrpcStatusError`, a `Data.TaggedError`. Failures
+RPCs fail with `GrpcStatusError`, a `Data.TaggedError`. Failures
 coming off the wire are built from the peer's connect error by
 `GrpcStatusError.fromConnectError`, and handler failures are turned back into
 one by `GrpcStatusError.toConnectError`, so both ends see the same status code,
@@ -114,7 +109,7 @@ message, and metadata. Discriminate them by their `_tag`
 (`"GrpcStatusError"`), e.g. with `Effect.catchTag`.
 
 User metadata keys beginning with `x-effect-grpc-` are reserved for runtime
-control and are rejected by generated clients. Metadata also follows the gRPC
+control and are rejected by clients. Metadata also follows the gRPC
 `-bin` convention: `-bin` keys carry a `Uint8Array` (base64 on the wire, decoded
 back to bytes for the handler), every other key a printable-ASCII `string`. A
 value that contradicts its key fails the call with `invalid_argument`.
@@ -122,8 +117,10 @@ value that contradicts its key fails the call with `invalid_argument`.
 ## Documentation
 
 - [Getting started](https://github.com/bastikohn/effect-grpc/blob/main/docs/users/getting-started.md)
-  — codegen setup, TLS/mTLS, bearer authentication.
+  — codegen, servers, clients, testing, TLS/mTLS, authentication, health,
+  reflection.
 - [Server call context and interceptors](https://github.com/bastikohn/effect-grpc/blob/main/docs/users/server-context.md)
+- [Observability](https://github.com/bastikohn/effect-grpc/blob/main/docs/users/observability.md)
 - [Current limitations](https://github.com/bastikohn/effect-grpc/blob/main/docs/users/limitations.md)
 - [Repository](https://github.com/bastikohn/effect-grpc)
 

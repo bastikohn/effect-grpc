@@ -4,15 +4,11 @@ package features.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// Every message here is a legal proto name that shadows something the generator
-// introduces itself. `Bytes`, `Choice_pickOneof` and the `GrpcGoogleProtobuf*`
-// messages collide with its converters unless those stay namespaced: the file
-// would declare `fromBytes`/`fromChoice_pickOneof`/`fromGrpcGoogleProtobufTimestamp`
-// twice. As a method input/output the `GrpcGoogleProtobuf*` messages go further:
-// identified by their generated name they were taken for the well-known itself,
-// which declared its schema and type on top of theirs and converted them through
-// the wrapper and Empty converters. The real `google.protobuf.Timestamp` is a
-// method type here too, so one file holds both a shadow and what it shadows.
+// Every message here is a legal proto name that shadows a codec or a
+// well-known type. Messages are identified by their descriptor, never by their
+// generated name: the `GrpcGoogleProtobuf*` messages stay plain messages,
+// while the real `google.protobuf.Timestamp` method type, in the same file, is
+// the well-known codec.
 service BytesCollisionFeature {
   rpc Echo(Bytes) returns (Bytes);
   rpc EchoChoice(Choice) returns (Choice);
@@ -42,15 +38,13 @@ message Shadow {
   GrpcGoogleProtobufTimestamp shadowed = 1;
 }
 
-// Shares its generated name with the well-known Timestamp converter, which the
-// `at` field below also needs — so one file converts both.
+// Shadows the well-known Timestamp, which the `at` field below also needs.
 message GrpcGoogleProtobufTimestamp {
   google.protobuf.Timestamp at = 1;
 }
 
-// A wrapper's and Empty's generated names. Both keep a field of their own: the
-// wrapper boxing converter would have replaced it with `{ value }`, the Empty
-// converter dropped it.
+// Named after a wrapper and Empty. Both keep a field of their own, which the
+// wrapper codec would replace with `{ value }` and the Empty codec drop.
 message GrpcGoogleProtobufBoolValue {
   bool enabled = 1;
 }

@@ -5,18 +5,52 @@
 [![npm next](https://img.shields.io/npm/v/@effect-grpc/effect-grpc/next.svg?label=npm%40next)](https://www.npmjs.com/package/@effect-grpc/effect-grpc?activeTab=versions)
 [![license](https://img.shields.io/npm/l/@effect-grpc/effect-grpc.svg)](LICENSE)
 
-Effect-native gRPC prototypes for unary, server-streaming, client-streaming,
-and bidi-streaming methods.
+Native gRPC clients and servers for [Effect](https://effect.website): all four
+method kinds as `Effect`s and `Stream`s, generated from your `.proto` files at
+build time.
 
-This workspace is new and intentionally small. The first prototype proves that
-native gRPC paths can map through generated registries into Effect clients and
-server handlers without introducing runtime `.proto` loading.
+```ts
+// Server: implement the generated service definition.
+const UserServiceLive = GrpcServer.handlers(UserService, {
+  getUser: ({ id }) => Effect.succeed({ user: { id, name: "Ada" } }),
+  watchUsers: ({ tenantId }) => userEvents(tenantId),
+});
+
+NodeRuntime.runMain(
+  Layer.launch(
+    GrpcNodeServer.layer({
+      host: "0.0.0.0",
+      port: 50051,
+      services: [UserServiceLive],
+    }),
+  ),
+);
+
+// Client: a generated Context.Service.
+const program = Effect.gen(function* () {
+  const users = yield* UserServiceClient;
+  const { user } = yield* users.getUser({ id: "123" });
+}).pipe(
+  Effect.provide(UserServiceClient.layer),
+  Effect.provide(
+    GrpcNodeClient.layerProtocol({ baseUrl: "http://localhost:50051" }),
+  ),
+);
+
+// Tests: the same client, no network.
+const UsersTest = UserServiceClient.layerTest({
+  getUser: ({ id }) => Effect.succeed({ user: { id, name: "Ada" } }),
+});
+```
+
+See [getting started](docs/users/getting-started.md) for the full walkthrough.
 
 ## Packages
 
-- `@effect-grpc/effect-grpc`: runtime transport, status, metadata, and codegen
-  support.
-- `@effect-grpc/protoc-gen-effect-grpc`: build-time protobuf plugin.
+- [`@effect-grpc/effect-grpc`](packages/effect-grpc): the runtime — service
+  definitions, clients, servers, the Node transport, status and metadata.
+- [`@effect-grpc/protoc-gen-effect-grpc`](packages/protoc-gen-effect-grpc):
+  the build-time protobuf plugin.
 
 ## Examples
 
@@ -40,12 +74,13 @@ Shipped:
       token layers.
 - [x] Custom client interceptors and per-call/default timeouts.
 - [x] Custom server interceptors (native connect `Interceptor`s on
-      `GrpcNodeServer.serve`/`serveAll`) and a per-call handler context:
+      `GrpcNodeServer`) and a per-call handler context:
       method identity, the call signal, the remaining deadline, and typed
       values set by interceptors (see
       [server context](docs/users/server-context.md)).
 - [x] gRPC health checking protocol (`grpc.health.v1`) via `GrpcHealth`.
 - [x] gRPC server reflection (`grpc.reflection.v1`) via `GrpcReflection`.
+- [x] In-memory protocol and generated `layerTest` for network-free tests.
 - [x] OpenTelemetry tracing and metrics for clients and servers
       (semconv spans and duration histograms, exporter-agnostic; see
       [observability](docs/users/observability.md)).
@@ -108,8 +143,9 @@ JavaScript plugins. See Microsoft's
 
 `.proto` files are consumed at build time. `@bufbuild/protoc-gen-es` generates
 protobuf-es descriptors and message types, and
-`protoc-gen-effect-grpc` generates Effect schemas, method registries, client
-facades, and server handlers.
+`protoc-gen-effect-grpc` generates Effect schemas, one typed service definition
+per service, and a client class for it. Servers need no generated code: handlers
+are checked against the service definition.
 
 Unsupported method kinds and protobuf field shapes fail codegen with a clear
 error. See [limitations](docs/users/limitations.md) for the current support

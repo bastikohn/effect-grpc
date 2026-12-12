@@ -3,31 +3,30 @@ import * as Tracer from "effect/Tracer";
 import * as Headers from "effect/http/Headers";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
 
-import type { GrpcMethodEntry } from "../GrpcMethodRegistry.js";
+import type { Method } from "../GrpcService.js";
 import type { GrpcStatusCode } from "../GrpcStatusCode.js";
 import * as GrpcStatusError from "../GrpcStatusError.js";
 
-/** Span name per OTel RPC semconv: the full RPC path `$service/$method`. */
-export const spanName = (entry: GrpcMethodEntry): string => entry.tag;
-
 export const clientSpanOptions = (
-  entry: GrpcMethodEntry,
+  method: Method,
   serverAddress?: URL,
 ): Tracer.SpanOptionsNoTrace => ({
   kind: "client",
   attributes: {
-    ...rpcAttributes(entry),
+    ...rpcAttributes(method),
     ...(serverAddress ? serverAttributes(serverAddress, (port) => port) : {}),
   },
 });
 
 export const serverSpanOptions = (
-  entry: GrpcMethodEntry,
+  method: Method,
   parent?: Tracer.ExternalSpan,
 ): Tracer.SpanOptionsNoTrace => ({
   kind: "server",
-  ...(parent ? { parent } : {}),
-  attributes: rpcAttributes(entry),
+  // Without an incoming trace the call starts its own, rather than joining
+  // whatever span was current when the routes were built (server startup).
+  ...(parent ? { parent } : { root: true }),
+  attributes: rpcAttributes(method),
 });
 
 /**
@@ -89,7 +88,7 @@ const serverDuration = Metric.histogram("rpc.server.call.duration", {
 });
 
 export const clientCallRecorder = (options: {
-  readonly entry: GrpcMethodEntry;
+  readonly method: Method;
   readonly span: Tracer.Span;
   readonly context: Context.Context<never>;
   readonly serverAddress?: URL | undefined;
@@ -98,7 +97,7 @@ export const clientCallRecorder = (options: {
     options.span,
     clientDuration,
     {
-      ...rpcAttributes(options.entry),
+      ...rpcAttributes(options.method),
       ...(options.serverAddress
         ? serverAttributes(options.serverAddress, String)
         : {}),
@@ -108,14 +107,14 @@ export const clientCallRecorder = (options: {
   );
 
 export const serverCallRecorder = (options: {
-  readonly entry: GrpcMethodEntry;
+  readonly method: Method;
   readonly span: Tracer.Span;
   readonly context: Context.Context<never>;
 }): StatusRecorder =>
   callRecorder(
     options.span,
     serverDuration,
-    rpcAttributes(options.entry),
+    rpcAttributes(options.method),
     options.context,
     serverStatusAttributes,
   );
@@ -199,10 +198,10 @@ const serverStatusAttributes = (code: GrpcStatusCode): Record<string, string> =>
 /** gRPC status code name per OTel semconv, e.g. `"OK"`, `"NOT_FOUND"`. */
 const statusCodeString = (code: GrpcStatusCode): string => code.toUpperCase();
 
-const rpcAttributes = (entry: GrpcMethodEntry): Record<string, string> => ({
+const rpcAttributes = (method: Method): Record<string, string> => ({
   "rpc.system.name": "grpc",
   // Fully qualified logical method name, e.g. `demo.v1.UserService/GetUser`.
-  "rpc.method": entry.tag,
+  "rpc.method": method.name,
 });
 
 /**

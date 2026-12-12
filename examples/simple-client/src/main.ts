@@ -2,46 +2,28 @@ import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Console, Duration, Effect, Layer, Stream } from "effect";
 import { CliError, Command, Flag } from "effect/cli";
 
-import { GrpcClientProtocol } from "@effect-grpc/effect-grpc";
-import {
-  UserServiceClient,
-  UserServiceClientLayer,
-  UserServiceGrpcRegistry,
-} from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
-import {
-  FeatureShowcaseServiceClient,
-  FeatureShowcaseServiceClientLayer,
-  FeatureShowcaseServiceGrpcRegistry,
-} from "@effect-grpc/simple-proto/generated/features/v1/showcase_effect_grpc";
+import { GrpcNodeClient, type GrpcStatusError } from "@effect-grpc/effect-grpc";
+import { UserServiceClient } from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
+import { FeatureShowcaseServiceClient } from "@effect-grpc/simple-proto/generated/features/v1/showcase_effect_grpc";
 
-const clientLayer = (baseUrl: URL) =>
-  UserServiceClientLayer.pipe(
-    Layer.provide(
-      GrpcClientProtocol.layer({
-        baseUrl: baseUrl.toString().replace(/\/$/, ""),
-        registry: UserServiceGrpcRegistry,
-      }),
+// Both clients share one native gRPC connection to the server.
+const withClients = <A, E, R>(baseUrl: URL, effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        UserServiceClient.layer,
+        FeatureShowcaseServiceClient.layer,
+      ).pipe(
+        Layer.provide(GrpcNodeClient.layerProtocol({ baseUrl: baseUrl.href })),
+      ),
     ),
   );
 
-const withClient = <A, E, R>(
-  baseUrl: URL,
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, Exclude<R, UserServiceClient>> =>
-  effect.pipe(Effect.provide(clientLayer(baseUrl)));
-
-const reportError = (error: {
-  readonly _tag?: string;
-  readonly message: string;
-}) =>
-  Console.log(
-    error._tag === "GrpcStatusError"
-      ? `error: ${"code" in error ? error.code : "unknown"} ${error.message}`
-      : `error: unknown ${error.message}`,
-  );
+const reportError = (error: GrpcStatusError.GrpcStatusError) =>
+  Console.log(`error: ${error.code} ${error.message}`);
 
 const getUser = (baseUrl: URL, id: string) =>
-  withClient(
+  withClients(
     baseUrl,
     Effect.gen(function* () {
       const client = yield* UserServiceClient;
@@ -61,7 +43,7 @@ const getUser = (baseUrl: URL, id: string) =>
   );
 
 const watchUsers = (baseUrl: URL, tenantId: string, count: number) =>
-  withClient(
+  withClients(
     baseUrl,
     Effect.gen(function* () {
       const client = yield* UserServiceClient;
@@ -83,42 +65,34 @@ const watchUsers = (baseUrl: URL, tenantId: string, count: number) =>
 // The feature showcase service on the same server: every supported field shape
 // in one request.
 const describeFeatures = (baseUrl: URL) =>
-  Effect.gen(function* () {
-    const client = yield* FeatureShowcaseServiceClient;
+  withClients(
+    baseUrl,
+    Effect.gen(function* () {
+      const client = yield* FeatureShowcaseServiceClient;
 
-    yield* client
-      .describe({
-        tags: ["alpha", "beta"],
-        scores: [10, 20],
-        notes: [{ text: "generated feature demo" }],
-        state: 1,
-        owner: { id: "user-1", name: "Ada" },
-        labels: { env: "demo" },
-        counts: { attempts: 1 },
-        reviewers: { primary: { id: "reviewer-1", role: "owner" } },
-        createdAt: new Date(0),
-        ttl: Duration.seconds(30),
-        payload: new Uint8Array([1, 2, 3]),
-        sequence: 42n,
-        contact: { case: "contactEmail", value: "ada@example.com" },
-      })
-      .pipe(
-        Effect.matchEffect({
-          onFailure: reportError,
-          onSuccess: (response) => Console.log(response.summary),
-        }),
-      );
-  }).pipe(
-    Effect.provide(
-      FeatureShowcaseServiceClientLayer.pipe(
-        Layer.provide(
-          GrpcClientProtocol.layer({
-            baseUrl: baseUrl.toString().replace(/\/$/, ""),
-            registry: FeatureShowcaseServiceGrpcRegistry,
+      yield* client
+        .describe({
+          tags: ["alpha", "beta"],
+          scores: [10, 20],
+          notes: [{ text: "generated feature demo" }],
+          state: 1,
+          owner: { id: "user-1", name: "Ada" },
+          labels: { env: "demo" },
+          counts: { attempts: 1 },
+          reviewers: { primary: { id: "reviewer-1", role: "owner" } },
+          createdAt: new Date(0),
+          ttl: Duration.seconds(30),
+          payload: new Uint8Array([1, 2, 3]),
+          sequence: 42n,
+          contact: { case: "contactEmail", value: "ada@example.com" },
+        })
+        .pipe(
+          Effect.matchEffect({
+            onFailure: reportError,
+            onSuccess: (response) => Console.log(response.summary),
           }),
-        ),
-      ),
-    ),
+        );
+    }),
   );
 
 const baseUrl = Flag.String("base-url").pipe(

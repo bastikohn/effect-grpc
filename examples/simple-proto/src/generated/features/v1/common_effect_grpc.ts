@@ -4,9 +4,10 @@
 
 import { Schema } from "effect";
 
-export const FeatureUserSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-});
-export type FeatureUser = Schema.Schema.Type<typeof FeatureUserSchema>;
+export class FeatureUser extends Schema.Opaque<FeatureUser>()(
+  Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+  }),
+) {}
 

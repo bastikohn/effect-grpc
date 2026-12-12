@@ -1,18 +1,19 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 
-import { GrpcClientProtocol, GrpcNodeServer } from "@effect-grpc/effect-grpc";
 import {
+  GrpcNodeClient,
+  GrpcNodeServer,
+  GrpcServer,
+} from "@effect-grpc/effect-grpc";
+import {
+  UserService,
   UserServiceClient,
-  UserServiceClientLayer,
-  UserServiceGrpcRegistry,
-  UserServiceHandlers,
-  type UserServiceImplementation,
 } from "@effect-grpc/simple-proto/generated/demo/v1/user_service_effect_grpc";
 
-import { withServer as serve } from "./support.ts";
+import { protocol, withServer as serve } from "./support.ts";
 
 // Long-lived self-signed chain committed for tests only; regenerate with
 // fixtures/tls/generate.sh.
@@ -23,22 +24,18 @@ const ca = fixture("ca.crt");
 const serverTls = { key: fixture("server.key"), cert: fixture("server.crt") };
 const clientCert = { cert: fixture("client.crt"), key: fixture("client.key") };
 
-const implementation: UserServiceImplementation = {
+const UserServiceLive = GrpcServer.handlers(UserService, {
   getUser: (request) =>
     Effect.succeed({
       user: { id: request.id, name: `User ${request.id}` },
     }),
-  watchUsers: () => {
-    throw new Error("not used in TLS tests");
-  },
-};
+  watchUsers: () => Stream.empty,
+});
 
 describe("TLS e2e", () => {
   it("round-trips a unary call over TLS", async () => {
     const response = await Effect.runPromise(
-      withServer({ tls: serverTls }, (baseUrl) =>
-        getUser(baseUrl, { tls: { ca } }),
-      ),
+      withServer(serverTls, (baseUrl) => getUser(baseUrl, { ca })),
     );
 
     expect(response).toEqual({ user: { id: "123", name: "User 123" } });
@@ -46,8 +43,8 @@ describe("TLS e2e", () => {
 
   it("rejects a server that is not trusted by the configured CA", async () => {
     const error = await Effect.runPromise(
-      withServer({ tls: serverTls }, (baseUrl) =>
-        getUser(baseUrl, { tls: {} }).pipe(Effect.flip),
+      withServer(serverTls, (baseUrl) =>
+        getUser(baseUrl, {}).pipe(Effect.flip),
       ),
     );
 
@@ -60,8 +57,8 @@ describe("TLS e2e", () => {
 
   it("connects to an untrusted server when rejectUnauthorized is false", async () => {
     const response = await Effect.runPromise(
-      withServer({ tls: serverTls }, (baseUrl) =>
-        getUser(baseUrl, { tls: { rejectUnauthorized: false } }),
+      withServer(serverTls, (baseUrl) =>
+        getUser(baseUrl, { rejectUnauthorized: false }),
       ),
     );
 
@@ -70,8 +67,8 @@ describe("TLS e2e", () => {
 
   it("round-trips a unary call over mTLS", async () => {
     const response = await Effect.runPromise(
-      withServer({ tls: { ...serverTls, clientCa: ca } }, (baseUrl) =>
-        getUser(baseUrl, { tls: { ca, ...clientCert } }),
+      withServer({ ...serverTls, clientCa: ca }, (baseUrl) =>
+        getUser(baseUrl, { ca, ...clientCert }),
       ),
     );
 
@@ -80,8 +77,8 @@ describe("TLS e2e", () => {
 
   it("rejects mTLS clients that present no certificate", async () => {
     const error = await Effect.runPromise(
-      withServer({ tls: { ...serverTls, clientCa: ca } }, (baseUrl) =>
-        getUser(baseUrl, { tls: { ca } }).pipe(Effect.flip),
+      withServer({ ...serverTls, clientCa: ca }, (baseUrl) =>
+        getUser(baseUrl, { ca }).pipe(Effect.flip),
       ),
     );
 
@@ -96,7 +93,7 @@ describe("TLS e2e", () => {
 describe("makeTransport TLS validation", () => {
   it("requires an https baseUrl when tls is set", () => {
     expect(() =>
-      GrpcClientProtocol.makeTransport({
+      GrpcNodeClient.makeTransport({
         baseUrl: "http://127.0.0.1:1",
         tls: { ca },
       }),
@@ -105,7 +102,7 @@ describe("makeTransport TLS validation", () => {
 
   it("requires cert and key together", () => {
     expect(() =>
-      GrpcClientProtocol.makeTransport({
+      GrpcNodeClient.makeTransport({
         baseUrl: "https://127.0.0.1:1",
         tls: { cert: clientCert.cert },
       }),
@@ -113,41 +110,17 @@ describe("makeTransport TLS validation", () => {
   });
 });
 
-const getUser = (
-  baseUrl: URL,
-  options: { readonly tls?: GrpcClientProtocol.GrpcClientTlsOptions },
-) =>
+const getUser = (baseUrl: string, tls: GrpcNodeClient.TlsOptions) =>
   Effect.gen(function* () {
     const client = yield* UserServiceClient;
     return yield* client.getUser({ id: "123" });
   }).pipe(
     Effect.provide(
-      UserServiceClientLayer.pipe(
-        Layer.provide(
-          GrpcClientProtocol.layer({
-            baseUrl: baseUrl.toString().replace(/\/$/, ""),
-            defaultTimeoutMs: 1_000,
-            registry: UserServiceGrpcRegistry,
-            tls: options.tls,
-          }),
-        ),
-      ),
+      UserServiceClient.layer.pipe(Layer.provide(protocol(baseUrl, { tls }))),
     ),
   );
 
 const withServer = <A, E, R>(
-  options: { readonly tls: GrpcNodeServer.GrpcServerTlsOptions },
-  use: (baseUrl: URL) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  serve(
-    {
-      tls: options.tls,
-      services: [
-        {
-          registry: UserServiceGrpcRegistry,
-          handlers: UserServiceHandlers(implementation),
-        },
-      ],
-    },
-    use,
-  );
+  tls: GrpcNodeServer.TlsOptions,
+  use: (baseUrl: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => serve({ tls, services: [UserServiceLive] }, use);

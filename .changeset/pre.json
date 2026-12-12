@@ -9,10 +9,14 @@
     "@effect-grpc/protoc-gen-effect-grpc": "0.1.0"
   },
   "changesets": [
+    "adversarial-review-fixes",
+    "auth-layer-names",
     "call-option-and-status-semantics",
     "client-and-bidi-streaming",
     "client-transport-options-and-metadata-interceptor",
+    "drop-effect-v3-line",
     "effect-4-0-1",
+    "effect-4-2-1",
     "effect-rc-115",
     "effect-v4-one-oh",
     "empty-message-unused-params",
@@ -26,12 +30,18 @@
     "in-memory-stream-deadlines",
     "invoker-seam-and-rpc-retirement",
     "otel-semconv-metrics-tracestate",
+    "padded-traceparent-propagation",
     "plugin-protoplugin-emission",
+    "portable-root-entry",
     "proto-matrix-expansion",
+    "review-fixes",
+    "schema-wire-codecs",
     "server-call-context",
     "shrink-public-surface",
+    "spaced-token-refresh",
     "stream-bridge-teardown-fixes",
     "tidy-moons-wonder",
+    "typed-service-definitions",
     "well-known-method-identity"
   ]
 }

@@ -1,9 +1,12 @@
 import type { ConnectRouter, ContextKey } from "@connectrpc/connect";
-import type { Effect, Scope, Stream } from "effect";
+import { Effect } from "effect";
+import type { Scope, Stream } from "effect";
 
+import type { CallOptions } from "./GrpcClient.js";
 import type * as GrpcMetadata from "./GrpcMetadata.js";
 import type { GrpcService, Method } from "./GrpcService.js";
-import type * as GrpcStatusError from "./GrpcStatusError.js";
+import * as GrpcStatusError from "./GrpcStatusError.js";
+import { callTimeoutMs } from "./internal/callOptions.js";
 import { makeRoutes } from "./internal/connectServer.js";
 
 /**
@@ -28,8 +31,8 @@ export interface CallContext {
    * `undefined` when the call has no deadline, `0` once it has elapsed.
    * Observation only — the deadline is enforced by the server, not by this
    * value. Note that `0` here means *exhausted*, while `timeoutMs: 0` on an
-   * outgoing `GrpcClient.CallOptions` means *no deadline*: never forward it
-   * blindly.
+   * outgoing `GrpcClient.CallOptions` means *no deadline*: forward it with
+   * {@link forwardDeadline}, never by hand.
    */
   readonly remainingTimeoutMs: () => number | undefined;
   /**
@@ -40,6 +43,42 @@ export interface CallContext {
    */
   readonly getContextValue: <T>(key: ContextKey<T>) => T;
 }
+
+/**
+ * Options for a call a handler makes downstream, bounded by what is left of
+ * the deadline of the call it is serving. A tighter `timeoutMs` in `options`
+ * wins; everything else in `options` is kept. Once the incoming deadline has
+ * elapsed it fails with `deadline_exceeded` instead of starting the call,
+ * and a call that came without a deadline leaves `options` as they are.
+ *
+ * The remaining time is read when the effect runs, so run it right before
+ * the downstream call and do not reuse its result for a later one.
+ *
+ * ```ts
+ * get: (request, context) =>
+ *   GrpcServer.forwardDeadline(context).pipe(
+ *     Effect.flatMap((options) => inventory.reserve(request, options)),
+ *   )
+ * ```
+ */
+export const forwardDeadline = Effect.fnUntraced(function* (
+  context: Pick<CallContext, "remainingTimeoutMs">,
+  options?: CallOptions,
+): Effect.fn.Return<CallOptions, GrpcStatusError.GrpcStatusError> {
+  const remaining = context.remainingTimeoutMs();
+  if (remaining === undefined) {
+    return options ?? {};
+  }
+  if (remaining <= 0) {
+    return yield* GrpcStatusError.deadlineExceeded(
+      "The incoming deadline has elapsed",
+    );
+  }
+  return {
+    ...options,
+    timeoutMs: Math.min(remaining, callTimeoutMs(options) ?? remaining),
+  };
+});
 
 /**
  * The handler of one RPC, shaped by its call kind: effect-shaped kinds

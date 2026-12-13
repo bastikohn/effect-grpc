@@ -17,10 +17,9 @@ one transport:
 - A positive `timeoutMs` bounds the full call lifetime for all four method
   kinds, including with `GrpcClient.layerProtocolInMemory`. The in-memory
   protocol does not emulate wire framing or native server interceptors.
-- Handlers observe the incoming deadline through
-  `CallContext.remainingTimeoutMs()` but nothing propagates it to
-  outgoing calls automatically; response headers and trailers cannot be set
-  from a handler yet.
+- The incoming deadline reaches outgoing calls only where a handler asks,
+  with `GrpcServer.forwardDeadline`; nothing propagates it automatically.
+  Response headers and trailers cannot be set from a handler yet.
 - gRPC has no channel for a client-side error other than cancelling the call.
   If the request `Stream` passed to a generated client method fails, the call
   is cancelled (the server observes `cancelled` or an interrupted handler) and
